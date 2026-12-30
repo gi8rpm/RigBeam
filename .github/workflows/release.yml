@@ -1,0 +1,68 @@
+name: Build and release
+
+# Every push to main is built and tested on Windows. If that works, it is published as a release, and installed copies
+# of RigBeam update themselves to it. Pull requests are built and tested but not published.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set the version
+        shell: pwsh
+        run: |
+          $v = "$((Get-Content VERSION -Raw).Trim()).${{ github.run_number }}"
+          (Get-Content src/Version.cs -Raw) -replace '"\d+\.\d+\.\d+"', "`"$v`"" | Set-Content src/Version.cs
+          "VERSION=$v" >> $env:GITHUB_ENV
+
+      - name: Build
+        shell: cmd
+        run: build.bat
+
+      - name: Test
+        shell: cmd
+        run: build\Tests.exe tests\hamlib-models.txt SIMULATOR
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
+          & $nsis /V2 "/DVERSION=$env:VERSION" installer\RigBeam.nsi
+          if ($LASTEXITCODE) { exit 1 }
+          $hash = (Get-FileHash build\RigBeam-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content build\latest.txt "$env:VERSION $hash" -Encoding ascii
+
+      - name: Install it and start the program
+        shell: powershell
+        run: tests\smoke.ps1 -Version $env:VERSION
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-test
+          path: build/smoke
+          if-no-files-found: ignore
+
+      - name: Publish the release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$env:VERSION" build\RigBeam-Setup.exe build\latest.txt --target $env:GITHUB_SHA --title "RigBeam $env:VERSION" --generate-notes --latest
+          if ($LASTEXITCODE) { exit 1 }

@@ -1,0 +1,74 @@
+RIGBEAM - SETUP GUIDE
+
+RigBeam lets several radios share one Ultrabeam antenna. You pick which radio has the antenna, and the RCU-06 is
+retuned to follow that radio.
+
+
+SAFETY
+
+- Moving elements while transmitting can damage the antenna or the radio. RigBeam does not start a move while it sees
+  a connected radio transmitting. This is a software check with a delay of up to about a second. It cannot stop you
+  from keying up while the elements are already moving. Do not use it in place of a hardware interlock.
+- Radios marked "TX ?" cannot report whether they are transmitting, so RigBeam cannot hold the antenna for them.
+- RigBeam switches the antenna's tuning, not the coax. Use your own antenna switch for the RF, and switch it as well.
+
+
+1. TRY IT WITHOUT HARDWARE (optional)
+
+   Settings: choose "Simulator (no antenna connected)" as the RCU-06 port.
+   Add radio: choose "Hamlib Dummy". No port is needed.
+
+
+2. CONNECT THE RCU-06
+
+   a. Connect its USB port to the PC. If Windows shows no new COM port in Device Manager, install the USB driver from
+      Ultrabeam or your dealer.
+   b. If a radio's CAT cable is plugged into the RCU-06 itself, unplug it. Otherwise the radio and RigBeam will both
+      try to tune the antenna.
+   c. Close any other program that uses the RCU-06.
+   d. In RigBeam, open Settings and choose the RCU-06 port.
+
+
+3. ADD EACH RADIO
+
+   a. Choose Add radio, type part of the model name and pick it from the list.
+   b. Choose its COM port. Radios that create two ports usually use the one named "Enhanced" or "A" for CAT.
+   c. Set the speed to match the CAT or CI-V speed in the radio's menu.
+   d. For an Icom, fill in the CI-V address only if you changed it in the radio.
+   e. Choose Test. You should see the radio's frequency. Then choose Save.
+
+   If the radio starts transmitting when RigBeam connects, set RTS and DTR to Off.
+
+
+4. SWITCH RADIOS
+
+   Click a radio, or press F1, F2, F3 and so on. The antenna moves at once if it is not already on frequency.
+
+   Following      On: the antenna follows the chosen radio. Off: it stays where it is.
+   Tune now       Moves the antenna to the chosen radio's exact frequency.
+   Normal, 180, Bi-directional    Sets the beam direction.
+   Retract        Pulls the elements in and pauses following until you turn it on again.
+
+
+5. USE LOGGING OR DIGITAL-MODE SOFTWARE AT THE SAME TIME
+
+   Only one program can open a COM port, and RigBeam has it. Point the other program at RigBeam's Hamlib instead:
+      Radio:    Hamlib NET rigctl
+      Address:  127.0.0.1:4532   (first radio; the others use 4534, 4536 and so on, shown under Edit)
+
+
+6. UPDATES
+
+   RigBeam downloads new versions by itself. When one is ready, "Restart to update" appears above the radios. Choose it
+   when you are not operating, or leave it and the update is installed the next time RigBeam starts. To turn this off,
+   untick "Update RigBeam automatically" in Settings.
+
+
+PROBLEMS
+
+   "In use by another program"     Close the logger, WSJT-X or other software that has the port.
+   "No answer from the radio"      Check the speed, the CI-V address and that the right COM port is chosen.
+   "No answer from the RCU-06"     Check the port, and that the controller is switched on.
+   Anything else                   Settings, Open log folder, log.txt.
+
+Your settings are in %APPDATA%\RigBeam. Uninstalling leaves them there.

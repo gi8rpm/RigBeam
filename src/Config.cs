@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Xml.Serialization;
+
+namespace RigBeam
+{
+    public class RadioConfig
+    {
+        public string Id = Guid.NewGuid().ToString("N");
+        public string Name = "";
+        public int ModelId;
+        public string ModelName = "";
+        /// <summary>COM port, or host:port for a network radio.</summary>
+        public string Port = "";
+        public int Baud;                 // 0 = Hamlib's default for the model
+        public int CivAddress;           // 0 = Hamlib's default for the model
+        public string Rts = "";          // "", "ON" or "OFF"
+        public string Dtr = "";
+        public string ExtraOptions = ""; // more Hamlib settings: name=value,name=value
+        public int TcpPort = 4532;       // where other programs can share this radio
+
+        public RadioConfig Clone() { return (RadioConfig)MemberwiseClone(); }
+    }
+
+    public class AppConfig
+    {
+        public string RcuPort = "";
+        public int StepKHz = 25;
+        public int SettleMs = 1000;
+        public bool HoldForAnyRadio = true;
+        public bool Follow = true;
+        public bool Retracted;
+        public bool AlwaysOnTop;
+        public bool AutoUpdate = true;
+        public string ActiveRadioId = "";
+        public int WindowWidth, WindowHeight;
+        public List<RadioConfig> Radios = new List<RadioConfig>();
+
+        [XmlIgnore] public static string Folder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RigBeam");
+        static string FilePath { get { return Path.Combine(Folder, "settings.xml"); } }
+
+        public static AppConfig Load()
+        {
+            if (!File.Exists(FilePath)) return new AppConfig();
+            try
+            {
+                using (FileStream f = File.OpenRead(FilePath))
+                    return ((AppConfig)new XmlSerializer(typeof(AppConfig)).Deserialize(f)).Checked();
+            }
+            catch (Exception e)
+            {
+                Log.Write("Settings could not be read, starting with new ones: " + e.Message);
+                try { File.Copy(FilePath, FilePath + ".damaged", true); } catch (Exception) { }
+                return new AppConfig();
+            }
+        }
+
+        AppConfig Checked()
+        {
+            StepKHz = Math.Max(5, Math.Min(500, StepKHz));
+            SettleMs = Math.Max(200, Math.Min(10000, SettleMs));
+            return this;
+        }
+
+        static readonly object saveGate = new object();
+
+        public void Save()
+        {
+            lock (saveGate)
+            try
+            {
+                Directory.CreateDirectory(Folder);
+                string tmp = FilePath + ".tmp";
+                using (FileStream f = File.Create(tmp)) new XmlSerializer(typeof(AppConfig)).Serialize(f, this);
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);
+                else File.Move(tmp, FilePath);
+            }
+            catch (Exception e) { Log.Write("Settings could not be saved: " + e.Message); }
+        }
+
+        /// <summary>First free sharing port. Skips odd numbers because rotctld normally uses 4533.</summary>
+        public int NextTcpPort()
+        {
+            int p = 4532;
+            while (Radios.Exists(delegate(RadioConfig r) { return r.TcpPort == p; })) p += 2;
+            return p;
+        }
+    }
+
+    public static class Log
+    {
+        static readonly object gate = new object();
+        public static string FilePath { get { return Path.Combine(AppConfig.Folder, "log.txt"); } }
+
+        public static void Write(string text)
+        {
+            lock (gate)
+            {
+                try
+                {
+                    Directory.CreateDirectory(AppConfig.Folder);
+                    FileInfo f = new FileInfo(FilePath);
+                    if (f.Exists && f.Length > 1000000)
+                    {
+                        File.Delete(FilePath + ".old");
+                        f.MoveTo(FilePath + ".old");
+                    }
+                    File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + text + Environment.NewLine);
+                }
+                catch (Exception) { }
+            }
+        }
+    }
+}

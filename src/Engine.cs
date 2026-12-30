@@ -1,0 +1,435 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+
+namespace RigBeam
+{
+    /// <summary>What is known about the antenna at one moment. Never changed after it is published.</summary>
+    public sealed class AntennaSnapshot
+    {
+        public bool Online, Moving;
+        public string Message = "";
+        public RcuStatus Status;
+        public int Percent = -1;          // -1 = not known
+        public FollowState Follow = FollowState.AntennaOffline;
+        public int TargetKHz;
+        public string TransmittingRadio = "";
+        public string Notice = "";        // result of the last button press, shown for a few seconds
+    }
+
+    /// <summary>Holds the radio connections and runs the antenna. All traffic to the RCU-06 is on one thread.</summary>
+    public sealed class Engine : IDisposable
+    {
+        enum Result { Ok, Refused, NoAnswer, Transmitting }
+
+        public readonly AppConfig Config;
+        readonly object gate = new object();
+        readonly Dictionary<string, RigConnection> rigs = new Dictionary<string, RigConnection>();
+        readonly ManualResetEvent stop = new ManualResetEvent(false);
+        readonly Queue<Action> commands = new Queue<Action>();
+        readonly FollowLogic logic = new FollowLogic();
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        readonly Thread thread;
+        volatile AntennaSnapshot snapshot = new AntennaSnapshot();
+        volatile bool reopen, forceFollow;
+
+        IRcuTransport transport;
+        RcuDecoder decoder = new RcuDecoder();
+        int sequence;
+        RcuStatus status;
+        int percent = -1;
+        string notice = "", offline = "";
+        long noticeUntil, directionSentAt = -10000;
+        BeamDirection directionSent;
+
+        public Engine(AppConfig config)
+        {
+            Config = config;
+            foreach (RadioConfig r in config.Radios) rigs[r.Id] = new RigConnection(r);
+            thread = new Thread(Run);
+            thread.IsBackground = true;
+            thread.Name = "RCU-06";
+            thread.Start();
+        }
+
+        public AntennaSnapshot Antenna { get { return snapshot; } }
+
+        public RigSnapshot Rig(string id)
+        {
+            lock (gate)
+            {
+                RigConnection c;
+                return id != null && rigs.TryGetValue(id, out c) ? c.Snapshot : null;
+            }
+        }
+
+        // ---- Called by the window ----
+
+        public void Activate(string id)
+        {
+            lock (gate) Config.ActiveRadioId = id;
+            Log.Write("Antenna now follows " + NameOf(id));
+            Config.Save();
+        }
+
+        public void SetFollow(bool on)
+        {
+            Config.Follow = on;
+            if (on) { Config.Retracted = false; forceFollow = true; }
+            Config.Save();
+        }
+
+        public void TuneNow() { Post(DoTuneNow); }
+        public void Retract() { Post(DoRetract); }
+        public void SetDirection(BeamDirection d) { Post(delegate { DoDirection(d); }); }
+
+        public void ReopenAntenna() { reopen = true; }
+
+        /// <summary>Stops a radio and frees its port, for editing, testing or deleting it.</summary>
+        public void StopRadio(string id)
+        {
+            RigConnection c;
+            lock (gate)
+            {
+                if (!rigs.TryGetValue(id, out c)) return;
+                rigs.Remove(id);
+            }
+            c.Dispose();
+        }
+
+        public void StartRadio(RadioConfig r)
+        {
+            StopRadio(r.Id);
+            lock (gate) rigs[r.Id] = new RigConnection(r);
+        }
+
+        void Post(Action a) { lock (commands) commands.Enqueue(a); }
+
+        string NameOf(string id)
+        {
+            lock (gate)
+            {
+                RigConnection c;
+                return id != null && rigs.TryGetValue(id, out c) ? c.Config.Name : "no radio";
+            }
+        }
+
+        /// <summary>Name of a radio whose transmission has to hold the antenna still, or "".</summary>
+        string TransmittingRadio()
+        {
+            lock (gate)
+            {
+                foreach (KeyValuePair<string, RigConnection> k in rigs)
+                    if ((Config.HoldForAnyRadio || k.Key == Config.ActiveRadioId) && k.Value.Snapshot.Fresh && k.Value.Snapshot.Transmitting)
+                        return k.Value.Config.Name;
+            }
+            return "";
+        }
+
+        // ---- Antenna thread ----
+
+        void Run()
+        {
+            long nextPoll = 0, nextOpen = 0, nextSend = 0;
+            int misses = 0;
+            while (!stop.WaitOne(60))
+            {
+                try
+                {
+                    long now = clock.ElapsedMilliseconds;
+                    if (reopen) { reopen = false; CloseTransport(); offline = ""; nextOpen = 0; misses = 0; }
+
+                    if (transport == null)
+                    {
+                        lock (commands) commands.Clear();
+                        string port = Config.RcuPort;
+                        if (port.Length == 0) offline = "Choose the RCU-06 port in Settings";
+                        else if (now >= nextOpen)
+                        {
+                            nextOpen = now + 3000;
+                            try
+                            {
+                                transport = port == SimulatorTransport.PortName ? (IRcuTransport)new SimulatorTransport() : new SerialTransport(port);
+                                decoder = new RcuDecoder();
+                                nextPoll = 0;
+                                misses = 0;
+                            }
+                            catch (UnauthorizedAccessException) { SetOffline(port + " is in use by another program"); }
+                            catch (Exception e) { SetOffline("Cannot open " + port + " (" + e.Message.Trim() + ")"); }
+                        }
+                    }
+                    if (transport != null)
+                    {
+                        if (now >= nextPoll)
+                        {
+                            if (PollStatus()) misses = 0;
+                            else if (++misses >= 3)
+                            {
+                                SetOffline("No answer from the RCU-06 on " + Config.RcuPort);
+                                CloseTransport();
+                                nextOpen = clock.ElapsedMilliseconds + 3000;
+                            }
+                            nextPoll = clock.ElapsedMilliseconds + (status != null && status.Moving ? 300 : 1000);
+                        }
+                        if (status != null) nextPoll = RunCommands() ? 0 : nextPoll;
+                    }
+                    FollowState state = Follow(ref nextSend, ref nextPoll);
+                    Publish(state);
+                }
+                catch (Exception e)
+                {
+                    // Usually the USB cable was pulled out or the controller lost power.
+                    SetOffline("Lost the RCU-06 (" + e.Message.Trim() + ")");
+                    CloseTransport();
+                    nextOpen = clock.ElapsedMilliseconds + 3000;
+                    Publish(FollowState.AntennaOffline);
+                }
+            }
+            CloseTransport();
+        }
+
+        bool RunCommands()
+        {
+            bool any = false;
+            while (true)
+            {
+                Action a = null;
+                lock (commands) if (commands.Count > 0) a = commands.Dequeue();
+                if (a == null) return any;
+                a();
+                any = true;
+            }
+        }
+
+        FollowState Follow(ref long nextSend, ref long nextPoll)
+        {
+            FollowInput i = new FollowInput();
+            lock (gate) i.RadioId = Config.ActiveRadioId;
+            RigSnapshot r = Rig(i.RadioId);
+            if (r == null) i.RadioId = "";
+            i.Follow = Config.Follow && !Config.Retracted;
+            i.AntennaOnline = status != null;
+            i.RadioOnline = r != null && r.Fresh;
+            i.FreqHz = r != null ? r.FreqHz : 0;
+            i.Transmitting = TransmittingRadio().Length > 0;
+            i.StepKHz = Config.StepKHz;
+            i.SettleMs = Config.SettleMs;
+            i.NowMs = clock.ElapsedMilliseconds;
+            if (status != null) { i.AntennaKHz = status.KHz; i.MinMHz = status.MinMHz; i.MaxMHz = status.MaxMHz; }
+
+            if (forceFollow) { forceFollow = false; logic.Force(); }
+            FollowState state = logic.Step(i);
+            if (state != FollowState.Send) return state;
+            if (i.NowMs < nextSend) return FollowState.Settling;
+            int kHz = logic.TargetKHz;
+            Result result = SendFrequency(kHz, CurrentDirection(), "following " + NameOf(i.RadioId));
+            if (result == Result.Ok) logic.Sent(kHz);
+            else if (result == Result.Refused) logic.WasRefused(kHz);
+            else nextSend = clock.ElapsedMilliseconds + 2000;
+            nextPoll = 0;
+            return result == Result.Ok ? FollowState.OnFrequency : result == Result.Refused ? FollowState.Refused : FollowState.Holding;
+        }
+
+        void DoTuneNow()
+        {
+            RigSnapshot r = Rig(Config.ActiveRadioId);
+            if (r == null || !r.Fresh || r.FreqHz <= 0) { Notice("The selected radio is not connected"); return; }
+            int kHz = (int)Math.Round(r.FreqHz / 1000);
+            if (kHz < 1 || kHz > 65535) { Notice("That frequency is outside the antenna's range"); return; }
+            Result result = SendFrequency(kHz, CurrentDirection(), "Tune now");
+            if (result == Result.Ok) { logic.Sent(kHz); Config.Retracted = false; Config.Save(); }
+            Report(result, "Tuning to " + Format.MHz(kHz) + " MHz");
+        }
+
+        void DoDirection(BeamDirection d)
+        {
+            int kHz = status.KHz;
+            if (kHz == 0 || Config.Retracted) { Notice("The elements are retracted. Use Tune now first."); return; }
+            Report(SendFrequency(kHz, d, "direction"), "Direction: " + Format.Direction(d));
+        }
+
+        void DoRetract()
+        {
+            Result result = Send(RcuProtocol.CmdRetract, new byte[0], "retract");
+            if (result == Result.Ok)
+            {
+                Config.Retracted = true;   // otherwise following would extend the elements straight away
+                Config.Save();
+            }
+            Report(result, "Retracting the elements");
+        }
+
+        void Report(Result r, string ok)
+        {
+            if (r == Result.Ok) Notice(ok);
+            else if (r == Result.Refused) Notice("The RCU-06 refused the command");
+            else if (r == Result.Transmitting) Notice("Not sent: " + TransmittingRadio() + " is transmitting");
+            else Notice("The RCU-06 did not answer");
+        }
+
+        void Notice(string text) { notice = text; noticeUntil = clock.ElapsedMilliseconds + 4000; }
+
+        Result SendFrequency(int kHz, BeamDirection d, string why)
+        {
+            Result result = Send(RcuProtocol.CmdFrequency, RcuProtocol.FrequencyData(kHz, d), Format.MHz(kHz) + " MHz " + Format.Direction(d) + ", " + why);
+            if (result == Result.Ok) { directionSent = d; directionSentAt = clock.ElapsedMilliseconds; }
+            return result;
+        }
+
+        /// <summary>The direction to keep when only the frequency changes. The status can lag just after a change.</summary>
+        BeamDirection CurrentDirection()
+        {
+            return clock.ElapsedMilliseconds - directionSentAt < 3000 ? directionSent : status.Direction;
+        }
+
+        /// <summary>
+        /// Sends a command that moves the elements. Sequence numbers of 128 and up tell the controller not to run a
+        /// repeated command twice, so it is safe to retry. The transmit check is made again before every try.
+        /// </summary>
+        Result Send(byte com, byte[] data, string log)
+        {
+            sequence = (sequence + 1) & 0x7F;
+            byte seq = (byte)(sequence | 0x80);
+            int[] waits = { 1500, 1500, 1500, 6000, 6000 }; // the controller can be busy for a while writing its memory
+            foreach (int wait in waits)
+            {
+                if (TransmittingRadio().Length > 0) return Result.Transmitting;
+                RcuPacket p = Exchange(seq, com, data, wait);
+                if (stop.WaitOne(0) || reopen) return Result.NoAnswer;
+                if (p == null) continue;
+                Log.Write("RCU-06: " + log + " -> " + (p.Com == RcuProtocol.Ok ? "OK" : "refused, code " + p.Com));
+                return p.Com == RcuProtocol.Ok ? Result.Ok : Result.Refused;
+            }
+            Log.Write("RCU-06: " + log + " -> no answer");
+            return Result.NoAnswer;
+        }
+
+        RcuPacket Query(byte com)
+        {
+            sequence = (sequence + 1) & 0x7F;
+            return Exchange((byte)sequence, com, new byte[0], 1000);
+        }
+
+        RcuPacket Exchange(byte seq, byte com, byte[] data, int waitMs)
+        {
+            byte[] buffer = new byte[256];
+            transport.DiscardInput();
+            transport.Write(RcuProtocol.Encode(seq, com, data));
+            long end = clock.ElapsedMilliseconds + waitMs;
+            while (clock.ElapsedMilliseconds < end && !stop.WaitOne(0))
+            {
+                int n = transport.Read(buffer);
+                RcuPacket found = null;
+                for (int k = 0; k < n; k++)
+                {
+                    RcuPacket p = decoder.Feed(buffer[k]);
+                    if (p != null && p.Seq == seq) found = p;
+                }
+                if (found != null) return found;
+                if (n == 0) Thread.Sleep(5);
+            }
+            return null;
+        }
+
+        bool PollStatus()
+        {
+            RcuPacket p = Query(RcuProtocol.CmdStatus);
+            RcuStatus s = p != null && p.Com == RcuProtocol.Ok ? RcuStatus.Parse(p.Data) : null;
+            if (s == null) return false;
+            if (status == null)
+                Log.Write("RCU-06 connected on " + Config.RcuPort + ", firmware " + s.FirmwareMajor + "." + s.FirmwareMinor.ToString("00")
+                    + ", " + s.MinMHz + "-" + s.MaxMHz + " MHz, now " + s.KHz + " kHz");
+            if (s.KHz == 0 && !Config.Retracted && (status == null || status.KHz != 0))
+            {
+                // Retracted at the RCU-06 itself. Leave the antenna in until the user asks for it again.
+                Log.Write("RCU-06 reports the elements retracted");
+                Config.Retracted = true;
+                Config.Save();
+            }
+            status = s;
+            percent = -1;
+            if (s.Moving)
+            {
+                RcuPacket q = Query(RcuProtocol.CmdProgress);
+                if (q != null && q.Com == RcuProtocol.Ok && q.Data.Length >= 4 && (q.Data[0] | q.Data[1]) != 0)
+                    percent = Math.Min(100, (q.Data[2] | (q.Data[3] << 8)) * 100 / 60);
+            }
+            offline = "";
+            return true;
+        }
+
+        void SetOffline(string message)
+        {
+            if (offline != message) Log.Write(message);
+            offline = message;
+        }
+
+        void CloseTransport()
+        {
+            if (transport != null) transport.Dispose();
+            transport = null;
+            status = null;
+        }
+
+        void Publish(FollowState state)
+        {
+            AntennaSnapshot a = new AntennaSnapshot();
+            a.Status = status;
+            a.Online = status != null;
+            a.Moving = status != null && status.Moving;
+            a.Message = a.Online ? "" : offline.Length > 0 ? offline : "Connecting to the RCU-06";
+            a.Percent = percent;
+            a.Follow = state;
+            a.TargetKHz = logic.TargetKHz;
+            a.TransmittingRadio = TransmittingRadio();
+            a.Notice = clock.ElapsedMilliseconds < noticeUntil ? notice : "";
+            snapshot = a;
+        }
+
+        public void Dispose()
+        {
+            stop.Set();
+            thread.Join(4000);
+            List<RigConnection> all;
+            lock (gate) { all = new List<RigConnection>(rigs.Values); rigs.Clear(); }
+            List<Thread> closing = new List<Thread>();
+            foreach (RigConnection c in all)
+            {
+                Thread t = new Thread(c.Dispose);
+                t.Start();
+                closing.Add(t);
+            }
+            foreach (Thread t in closing) t.Join(6000);
+        }
+    }
+
+    public static class Format
+    {
+        public static string MHz(int kHz)
+        {
+            return (kHz / 1000.0).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>14.074.000 style, as radios show it.</summary>
+        public static string Dial(double hz)
+        {
+            long v = (long)Math.Round(hz);
+            return (v / 1000000) + "." + ((v / 1000) % 1000).ToString("000") + "." + (v % 1000).ToString("000");
+        }
+
+        public static string Direction(BeamDirection d)
+        {
+            return d == BeamDirection.Reverse ? "180\u00B0" : d == BeamDirection.Bidirectional ? "Bi-directional" : "Normal";
+        }
+
+        public static string Band(int kHz)
+        {
+            int[] lo = { 1800, 3500, 5250, 7000, 10100, 14000, 18068, 21000, 24890, 28000, 50000 };
+            int[] hi = { 2000, 4000, 5450, 7300, 10150, 14350, 18168, 21450, 24990, 29700, 54000 };
+            string[] name = { "160 m", "80 m", "60 m", "40 m", "30 m", "20 m", "17 m", "15 m", "12 m", "10 m", "6 m" };
+            for (int i = 0; i < lo.Length; i++) if (kHz >= lo[i] && kHz <= hi[i]) return name[i];
+            return "";
+        }
+    }
+}
