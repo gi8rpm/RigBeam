@@ -188,6 +188,37 @@ namespace RigBeam
         }
     }
 
+    /// <summary>Explains in plain words why a COM port cannot be used. Returns "" if nothing is wrong with it.</summary>
+    static class ComPort
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint QueryDosDeviceW(string name, StringBuilder target, uint length);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+        static bool IsCom(string port) { return Regex.IsMatch(port, @"^COM\d+$", RegexOptions.IgnoreCase); }
+
+        /// <summary>Only looks the port up. It does not open it.</summary>
+        public static string Missing(string port)
+        {
+            if (!IsCom(port) || Path.DirectorySeparatorChar != '\\') return "";
+            if (QueryDosDeviceW(port, new StringBuilder(1024), 1024) != 0 || Marshal.GetLastWin32Error() != 2) return "";
+            return port + " was not found. Is the radio plugged in and switched on?";
+        }
+
+        /// <summary>Also opens the port for a moment, so use it only after Hamlib has failed.</summary>
+        public static string Problem(string port)
+        {
+            string missing = Missing(port);
+            if (missing.Length > 0 || !IsCom(port) || Path.DirectorySeparatorChar != '\\') return missing;
+            IntPtr h = CreateFileW(@"\\.\" + port, 0xC0000000, 0, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            int error = Marshal.GetLastWin32Error();
+            if (h != new IntPtr(-1)) { CloseHandle(h); return ""; }
+            return error == 5 || error == 32 ? port + " is in use by another program" : port + " cannot be opened (Windows error " + error + ")";
+        }
+    }
+
     /// <summary>What is known about a radio at one moment. Never changed after it is published.</summary>
     public sealed class RigSnapshot
     {
@@ -247,7 +278,12 @@ namespace RigBeam
                 }
                 catch (Exception e)
                 {
-                    if (!stop.WaitOne(0)) Fail(e is IOException || e is SocketException ? Reason() : e.Message);
+                    if (!stop.WaitOne(0))
+                    {
+                        bool dropped = e is IOException || e is SocketException;
+                        Close(); // frees the port, so that it can be checked
+                        Fail(dropped ? Reason() : e.Message);
+                    }
                 }
                 Close();
                 if (stop.WaitOne(4000)) break;
@@ -269,6 +305,9 @@ namespace RigBeam
                 throw new InvalidOperationException("Sharing port " + Config.TcpPort + " is used by another program");
             }
             if (!File.Exists(Hamlib.RigctldPath)) throw new InvalidOperationException("Hamlib is missing. Reinstall RigBeam.");
+
+            string missing = ComPort.Missing(Config.Port.Trim());
+            if (missing.Length > 0) throw new InvalidOperationException(missing);
 
             lock (output) output.Clear();
             string arguments = Hamlib.Arguments(Config);
@@ -298,7 +337,7 @@ namespace RigBeam
             while (true)
             {
                 if (stop.WaitOne(150)) throw new OperationCanceledException();
-                if (process.HasExited) throw new InvalidOperationException(Reason());
+                if (process.HasExited) throw new InvalidOperationException(ExitReason());
                 TcpClient c = new TcpClient();
                 try
                 {
@@ -320,24 +359,22 @@ namespace RigBeam
         }
 
         /// <summary>
-        /// Why Hamlib gave up, from what it printed. When a radio cannot be opened, rigctld explains it there
-        /// and then drops the connection.
+        /// Why Hamlib dropped the connection, which is what rigctld does when it cannot open the radio. Its own
+        /// explanation cannot be used: on Windows that text stays in rigctld's buffer when it is stopped.
         /// </summary>
         string Reason()
         {
+            string port = Config.Port.Trim();
+            if (port.Length == 0) return "Hamlib stopped";
+            string problem = ComPort.Problem(port);
+            return problem.Length > 0 ? problem : Hamlib.Explain(-5);
+        }
+
+        string ExitReason()
+        {
             Thread.Sleep(150);
-            string all, last = "";
-            lock (output)
-            {
-                all = string.Join("\n", output.ToArray()).ToLowerInvariant();
-                foreach (string l in output) last = l;
-            }
-            string port = Config.Port.Length > 0 ? Config.Port : "The port";
-            if (all.Contains("does not exist")) return port + " was not found. Is the radio plugged in and switched on?";
-            if (all.Contains("already open") || all.Contains("access denied") || all.Contains("access is denied") || all.Contains("permission denied")) return port + " is in use by another program";
-            if (all.Contains("timed out")) return Hamlib.Explain(-5);
-            if (all.Contains("io error")) return port + " cannot be opened";
-            if (all.Contains("invalid configuration")) return Hamlib.Explain(-2);
+            string last = "";
+            lock (output) foreach (string l in output) last = l;
             return last.Length == 0 ? "Hamlib stopped" : "Hamlib stopped: " + last;
         }
 
@@ -383,7 +420,7 @@ namespace RigBeam
             string mode = "";
             while (!stop.WaitOne(PollMs))
             {
-                if (process.HasExited) throw new InvalidOperationException(Reason());
+                if (process.HasExited) throw new InvalidOperationException(ExitReason());
                 RigSnapshot s = new RigSnapshot();
                 s.Tick = Environment.TickCount;
 
