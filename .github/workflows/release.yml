@@ -66,3 +66,10 @@ jobs:
         run: |
           gh release create "v$env:VERSION" build\RigBeam-Setup.exe build\latest.txt --target $env:GITHUB_SHA --title "RigBeam $env:VERSION" --generate-notes --latest
           if ($LASTEXITCODE) { exit 1 }
+
+      - name: Check that an old copy updates itself to this release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: powershell
+        run: |
+          Start-Sleep 20
+          tests\update.ps1 -Version $env:VERSION
