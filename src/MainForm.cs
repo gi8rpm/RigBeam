@@ -11,7 +11,7 @@ namespace RigBeam
         readonly AppConfig config;
         readonly Engine engine;
         readonly Updater updater;
-        readonly Button update;
+        readonly Button update, add;
         readonly AntennaPanel antenna;
         readonly Panel radios;
         readonly Label empty;
@@ -23,7 +23,7 @@ namespace RigBeam
             config = AppConfig.Load();
             engine = new Engine(config);
             updater = new Updater(config);
-            Text = "RigBeam";
+            Text = "RigBeam - Made by GI8RPM";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Theme.Back;
@@ -45,7 +45,7 @@ namespace RigBeam
             Label title = Theme.Label("Radios", Theme.Text, 12.5f);
             title.TextAlign = ContentAlignment.MiddleLeft;
             title.SetBounds(Theme.S(20), Theme.S(8), Theme.S(300), Theme.S(36));
-            Button add = Theme.Button("Add radio", 100, delegate { AddRadio(); });
+            add = Theme.Button("Add radio", 140, delegate { if (config.UseOmniRig) OmniRigDialog.ShowOmniRig(this); else AddRadio(); });
             head.Controls.Add(title);
             head.Controls.Add(add);
             update = Theme.Button("Restart to update", 150, delegate { if (Updater.Install(false)) Close(); });
@@ -78,7 +78,7 @@ namespace RigBeam
             radios.SuspendLayout();
             foreach (RadioCard c in cards) { radios.Controls.Remove(c); c.Dispose(); }
             cards.Clear();
-            foreach (RadioConfig r in config.Radios)
+            foreach (RadioConfig r in config.Shown)
             {
                 RadioCard c = new RadioCard(r.Id);
                 c.Click += delegate { engine.Activate(c.RadioId); RefreshAll(); };
@@ -87,6 +87,7 @@ namespace RigBeam
                 radios.Controls.Add(c);
             }
             empty.Visible = cards.Count == 0;
+            add.Text = config.UseOmniRig ? "OmniRig settings" : "Add radio";
             radios.ResumeLayout(true);
             RefreshAll();
         }
@@ -103,10 +104,10 @@ namespace RigBeam
 
         void RefreshAll()
         {
-            for (int i = 0; i < cards.Count && i < config.Radios.Count; i++)
-                cards[i].Show(config.Radios[i], i + 1, config.Radios[i].Id == config.ActiveRadioId, engine.Rig(config.Radios[i].Id));
+            for (int i = 0; i < cards.Count && i < config.Shown.Count; i++)
+                cards[i].Show(config.Shown[i], i + 1, config.Shown[i].Id == config.ActiveId, engine.Rig(config.Shown[i].Id));
             string active = "";
-            foreach (RadioConfig r in config.Radios) if (r.Id == config.ActiveRadioId) active = r.Name;
+            foreach (RadioConfig r in config.Shown) if (r.Id == config.ActiveId) active = r.Name;
             antenna.Show(engine.Antenna, config, active);
             if (update.Visible != updater.Ready.Length > 0) update.Visible = updater.Ready.Length > 0;
         }
@@ -119,7 +120,7 @@ namespace RigBeam
             {
                 if (d.ShowDialog(this) != DialogResult.OK || d.Result == null) return;
                 config.Radios.Add(d.Result);
-                if (config.Radios.Count == 1) config.ActiveRadioId = d.Result.Id;
+                if (config.Radios.Count == 1) config.ActiveId = d.Result.Id;
                 config.Save();
                 engine.StartRadio(d.Result);
             }
@@ -128,6 +129,19 @@ namespace RigBeam
 
         void EditRadio(string id)
         {
+            RadioConfig o = config.UseOmniRig ? config.Shown.Find(delegate(RadioConfig r) { return r.Id == id; }) : null;
+            if (o != null)
+            {
+                using (OmniRigDialog d = new OmniRigDialog(o))
+                {
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    o.Name = d.RadioName;
+                }
+                config.Save();
+                engine.StartRadio(o);
+                RefreshAll();
+                return;
+            }
             int i = config.Radios.FindIndex(delegate(RadioConfig r) { return r.Id == id; });
             if (i < 0) return;
             // The radio is released while it is edited so that Test can use its port.
@@ -142,7 +156,7 @@ namespace RigBeam
                     if (d.DeleteRequested)
                     {
                         config.Radios.RemoveAt(i);
-                        if (config.ActiveRadioId == id) config.ActiveRadioId = "";
+                        if (config.ActiveId == id) config.ActiveId = "";
                         keep = null;
                     }
                     else if (d.Result != null) config.Radios[i] = keep = d.Result;
@@ -156,16 +170,27 @@ namespace RigBeam
         void OpenSettings()
         {
             string before = config.RcuPort;
+            bool chosen;
             using (SettingsDialog d = new SettingsDialog(config, updater))
+            {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
+                chosen = d.OmniRigChosen;
+            }
             TopMost = config.AlwaysOnTop;
             if (config.RcuPort != before) engine.ReopenAntenna();
+            if (chosen != config.UseOmniRig)
+            {
+                Cursor = Cursors.WaitCursor;
+                engine.UseOmniRig(chosen);
+                Cursor = Cursors.Default;
+                BuildCards();
+            }
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys key)
         {
             int n = key - Keys.F1;
-            if (n >= 0 && n < 12 && n < config.Radios.Count) { engine.Activate(config.Radios[n].Id); RefreshAll(); return true; }
+            if (n >= 0 && n < 12 && n < config.Shown.Count) { engine.Activate(config.Shown[n].Id); RefreshAll(); return true; }
             return base.ProcessCmdKey(ref msg, key);
         }
 

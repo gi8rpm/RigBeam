@@ -224,16 +224,23 @@ namespace RigBeam
     {
         public bool Online, PttKnown, Transmitting;
         public double FreqHz;
-        public string Mode = "", Message = "Starting";
+        public string Mode = "", Message = "Starting", Model = "";
         public int Tick = Environment.TickCount;
         public bool Fresh { get { return Online && unchecked(Environment.TickCount - Tick) < 4000; } }
     }
 
+    /// <summary>A radio that is read through Hamlib or OmniRig.</summary>
+    public interface IRadio : IDisposable
+    {
+        RadioConfig Config { get; }
+        RigSnapshot Snapshot { get; }
+    }
+
     /// <summary>Runs one Hamlib rigctld for one radio and polls it. Other programs can use the same rigctld.</summary>
-    public sealed class RigConnection : IDisposable
+    public sealed class RigConnection : IRadio
     {
         const int PollMs = 300;
-        public readonly RadioConfig Config;
+        public RadioConfig Config { get; private set; }
         volatile RigSnapshot snapshot = new RigSnapshot();
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         readonly Thread thread;

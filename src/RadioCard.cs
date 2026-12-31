@@ -14,7 +14,7 @@ namespace RigBeam
         readonly Button edit;
         string title = "", detail = "", shown = "";
         int index;
-        bool active, hover;
+        bool active, hover, online;
         RigSnapshot rig = new RigSnapshot();
 
         public RadioCard(string id)
@@ -38,11 +38,13 @@ namespace RigBeam
             title = c.Name;
             index = number;
             active = isActive;
-            detail = rig.Online ? c.ModelName + (c.Port.Length > 0 ? " on " + c.Port : "") : rig.Message;
-            string now = title + "|" + detail + "|" + index + active + rig.Online + rig.Transmitting + rig.PttKnown + rig.FreqHz + rig.Mode;
+            online = rig.Fresh;
+            string model = c.OmniRig > 0 ? (rig.Model.Length > 0 ? rig.Model + " through OmniRig" : "OmniRig") : c.ModelName + (c.Port.Length > 0 ? " on " + c.Port : "");
+            detail = online ? model : rig.Online ? Hamlib.Explain(-5) : rig.Message;
+            string now = title + "|" + detail + "|" + index + active + online + "" + rig.Transmitting + rig.PttKnown + rig.FreqHz + rig.Mode;
             if (now == shown) return;
             shown = now;
-            AccessibleName = title + (active ? ", controls the antenna" : "") + ", " + (rig.Online ? Format.Dial(rig.FreqHz) + " " + rig.Mode : detail);
+            AccessibleName = title + (active ? ", controls the antenna" : "") + ", " + (online ? Format.Dial(rig.FreqHz) + " " + rig.Mode : detail);
             edit.AccessibleName = "Edit " + title;
             Invalidate();
         }
@@ -65,20 +67,20 @@ namespace RigBeam
 
             int right = edit.Left - Theme.S(14), x = Theme.S(20);
             int badgeW = Theme.S(44), dialW = Theme.S(176), modeW = Theme.S(70);
-            Color dot = rig.Online ? Theme.Good : Theme.Danger;
+            Color dot = online ? Theme.Good : Theme.Danger;
             Theme.Dot(g, dot, x, Theme.S(20), Theme.S(10));
 
             int tx = right - badgeW, mx = tx - modeW, dx = mx - dialW;
-            int left = x + Theme.S(20), leftW = Math.Max(10, (rig.Online ? dx : right) - left - Theme.S(8));
+            int left = x + Theme.S(20), leftW = Math.Max(10, (online ? dx : right) - left - Theme.S(8));
             Size nameSize = TextRenderer.MeasureText(g, title, nameFont, new Size(9999, 99), TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             Theme.Text1(g, title, nameFont, Theme.Text, new Rectangle(left, Theme.S(10), leftW, Theme.S(28)), 0);
             string tag = active ? "Has the antenna" : index <= 12 ? "F" + index : "";
             int tagX = left + nameSize.Width + Theme.S(12);
             if (tag.Length > 0 && tagX + Theme.S(active ? 100 : 30) < left + leftW)
                 Theme.Text1(g, tag, small, active ? Theme.Accent : Theme.Muted, new Rectangle(tagX, Theme.S(12), left + leftW - tagX, Theme.S(28)), 0);
-            Theme.Text1(g, detail, small, rig.Online ? Theme.Muted : Theme.Warn, new Rectangle(left, Theme.S(40), leftW, Theme.S(24)), 0);
+            Theme.Text1(g, detail, small, online ? Theme.Muted : Theme.Warn, new Rectangle(left, Theme.S(40), leftW, Theme.S(24)), 0);
 
-            if (!rig.Online) return;
+            if (!online) return;
             Theme.Text1(g, Format.Dial(rig.FreqHz), dial, Theme.Text, new Rectangle(dx, 0, dialW - Theme.S(10), h), TextFormatFlags.Right);
             Theme.Text1(g, rig.Mode, small, Theme.Muted, new Rectangle(mx, 0, modeW, h), 0);
             Rectangle b = new Rectangle(tx, (h - Theme.S(26)) / 2, badgeW - s4, Theme.S(26));

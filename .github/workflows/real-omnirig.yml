@@ -1,0 +1,35 @@
+# Temporary: tries RigBeam with the real OmniRig on this branch only. Not merged.
+name: Real OmniRig
+on: { push: { branches: [omnirig] } }
+permissions: { contents: read }
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - shell: cmd
+        run: build.bat
+      - name: Install OmniRig from its author's site
+        shell: powershell
+        run: |
+          Invoke-WebRequest https://www.dxatlas.com/OmniRig/Files/OmniRig.zip -OutFile o.zip -UseBasicParsing
+          Expand-Archive o.zip o; Get-ChildItem o -Recurse | Select FullName, Length
+          $s = Get-ChildItem o -Recurse -Filter *.exe | Select -First 1
+          $p = Start-Process $s.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru; $p.WaitForExit(60000)
+          Get-ChildItem "${env:ProgramFiles(x86)}\Afreet\OmniRig" | Select Name, Length
+          Get-Item 'HKLM:\SOFTWARE\Classes\OmniRig.OmniRigX\CLSID', 'HKLM:\SOFTWARE\Classes\WOW6432Node\CLSID\{0839E8C6-ED30-4950-8087-966F970F0CAE}\LocalServer32' -ErrorAction Continue
+      - name: Read it
+        shell: powershell
+        run: |
+          $data = "$env:APPDATA\RigBeam"; New-Item -ItemType Directory -Force $data | Out-Null
+          '<?xml version="1.0"?><AppConfig><RcuPort>SIMULATOR</RcuPort><UseOmniRig>true</UseOmniRig><AutoUpdate>false</AutoUpdate></AppConfig>' | Set-Content "$data\settings.xml" -Encoding UTF8
+          $app = Start-Process build\RigBeam.exe -PassThru; Start-Sleep 12
+          Get-Process OmniRig -ErrorAction Continue | Select Name, Path
+          Get-Content "$data\log.txt"
+          $app.CloseMainWindow() | Out-Null; $app.WaitForExit(15000); Start-Sleep 4
+          "OmniRig processes left: $(@(Get-Process OmniRig -ErrorAction SilentlyContinue).Count)"
+          Get-Content "$data\log.txt" -Tail 3
+          "What OmniRig itself answers:"
+          $o = New-Object -ComObject OmniRig.OmniRigX
+          "interface $($o.InterfaceVersion), rig 1: $($o.Rig1.RigType), status $($o.Rig1.Status) $($o.Rig1.StatusStr), readable $($o.Rig1.ReadableParams), tx $($o.Rig1.Tx)"

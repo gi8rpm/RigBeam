@@ -6,7 +6,9 @@ set REFS=/r:System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.d
 if not exist build mkdir build
 "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /win32icon:assets\RigBeam.ico /win32manifest:src\app.manifest /out:build\RigBeam.exe %REFS% src\*.cs
 if errorlevel 1 goto failed
-"%CSC%" /nologo /out:build\Tests.exe %REFS% tests\Tests.cs src\RcuProtocol.cs src\RcuTransport.cs src\FollowLogic.cs src\Config.cs src\Hamlib.cs src\Engine.cs src\Updater.cs src\Version.cs
+"%CSC%" /nologo /out:build\Tests.exe %REFS% tests\Tests.cs src\RcuProtocol.cs src\RcuTransport.cs src\FollowLogic.cs src\Config.cs src\Hamlib.cs src\OmniRig.cs src\Engine.cs src\Updater.cs src\Version.cs
+if errorlevel 1 goto failed
+"%CSC%" /nologo /out:build\FakeOmniRig.exe tests\FakeOmniRig.cs
 if errorlevel 1 goto failed
 copy /y src\RigBeam.exe.config build >nul
 xcopy /y /i /q third-party\hamlib build\hamlib >nul

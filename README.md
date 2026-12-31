@@ -1,7 +1,9 @@
 # RigBeam
 
+Made by GI8RPM.
+
 Windows program that lets several radios share one Ultrabeam antenna through an RCU-06 controller. Each radio is read
-through Hamlib; the selected one tunes the antenna over the RCU-06 USB port.
+through Hamlib (included) or OmniRig, as chosen in Settings; the selected one tunes the antenna over the RCU-06 USB port.
 
 How to use it: [installer/Guide.txt](installer/Guide.txt).
 
@@ -36,6 +38,7 @@ The code is C# 5 for .NET Framework 4.5, so it builds and runs on any Windows 10
 | `src/RcuTransport.cs` | Serial port, and the simulator |
 | `src/FollowLogic.cs` | Decides when the antenna moves |
 | `src/Hamlib.cs` | Runs one `rigctld` per radio and polls it |
+| `src/OmniRig.cs` | Reads radios through OmniRig instead |
 | `src/Engine.cs` | Connects the radios to the antenna |
 | `src/Updater.cs` | Downloads and installs new releases |
 | `src/MainForm.cs`, `RadioCard.cs`, `RadioDialog.cs`, `SettingsDialog.cs`, `Theme.cs` | Windows |
@@ -45,6 +48,8 @@ The code is C# 5 for .NET Framework 4.5, so it builds and runs on any Windows 10
 `build.sh` also builds `Tests.exe`: `Tests.exe tests/hamlib-models.txt SIMULATOR` runs the logic tests, then the whole
 engine with two Hamlib dummy radios. Give a serial port in place of `SIMULATOR` only with `tests/rcu06_emulator.py`
 behind it. **With a real RCU-06 the tests move the antenna.**
+`OMNIRIG` tests the OmniRig side against `tests/FakeOmniRig.cs`. Registering that replaces a real OmniRig's registration,
+so use it only on a test machine.
 
 The RCU-06's calibrate, element-length and factory commands are left out on purpose.
 

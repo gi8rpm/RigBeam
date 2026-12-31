@@ -1,4 +1,5 @@
 RIGBEAM - SETUP GUIDE
+Made by GI8RPM
 
 RigBeam lets several radios share one Ultrabeam antenna. You pick which radio has the antenna, and the RCU-06 is
 retuned to follow that radio.
@@ -50,11 +51,26 @@ SAFETY
    Retract        Pulls the elements in and pauses following until you turn it on again.
 
 
-5. USE LOGGING OR DIGITAL-MODE SOFTWARE AT THE SAME TIME
+5. USE JTDX, WSJT-X OR A LOGGER AT THE SAME TIME
 
-   Only one program can open a COM port, and RigBeam has it. Point the other program at RigBeam's Hamlib instead:
-      Radio:    Hamlib NET rigctl
-      Address:  127.0.0.1:4532   (first radio; the others use 4534, 4536 and so on, shown under Edit)
+   Only one program can open a radio's COM port, so the programs have to share it. There are two ways. Choose one in
+   Settings, "Read radios with". Each keeps its own list of radios, so you can change back at any time.
+
+   HAMLIB (built in). RigBeam has the COM port and shares it. Change the other program once:
+      Rig:              Hamlib NET rigctl
+      Network Server:   127.0.0.1:4532   (first radio; the others use 4534, 4536 and so on, shown under Edit)
+      PTT Method:       CAT
+      Split Operation:  Fake It
+      Start RigBeam first. For several radios, give each one its own JTDX: copy the JTDX shortcut and add, for example,
+      --rig-name=IC7300 to the end of its Target. Each copy keeps its own settings.
+
+   OMNIRIG. Best if your programs already use OmniRig. OmniRig has the COM port and everything shares it.
+      Install OmniRig from dxatlas.com/omnirig and set up your radios in it as Rig 1 and Rig 2.
+      Choose OmniRig in RigBeam's Settings, and "OmniRig Rig 1" or "Rig 2" in JTDX.
+      The radio descriptions come from OmniRig's own files. If a radio shows "TX ?", its file cannot report transmit, so
+      RigBeam cannot hold the antenna for it. Use Hamlib for that radio instead.
+      If the port cannot be opened, make sure no program still uses the radio directly. Also run all the programs the
+      same way: either all as administrator or none.
 
 
 6. UPDATES

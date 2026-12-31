@@ -1,4 +1,4 @@
-; RigBeam installer. Build with: makensis /DVERSION=1.1.0 installer/RigBeam.nsi  (after building build/RigBeam.exe)
+; RigBeam installer. Build with: makensis /DVERSION=1.2.0 installer/RigBeam.nsi  (after building build/RigBeam.exe)
 ; Installs for the current user only, so updates need no administrator prompt.
 ; RigBeam runs it with /S /UPDATE to update itself.
 Unicode true
@@ -8,12 +8,13 @@ Unicode true
 !include FileFunc.nsh
 
 !ifndef VERSION
-  !define VERSION "1.1.0"
+  !define VERSION "1.2.0"
 !endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\RigBeam"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
 Name "RigBeam"
+BrandingText "RigBeam ${VERSION} - Made by GI8RPM"
 OutFile "..\build\RigBeam-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\RigBeam"
 RequestExecutionLevel user
@@ -23,7 +24,8 @@ VIAddVersionKey ProductName "RigBeam"
 VIAddVersionKey FileDescription "RigBeam installer"
 VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey ProductVersion "${VERSION}"
-VIAddVersionKey LegalCopyright ""
+VIAddVersionKey CompanyName "GI8RPM"
+VIAddVersionKey LegalCopyright "Made by GI8RPM"
 
 Var Update
 Var Autostart
@@ -185,6 +187,7 @@ Section "RigBeam" Main
   ${EndIf}
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "RigBeam"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNKEY}" "Publisher" "GI8RPM"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\RigBeam.exe"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
