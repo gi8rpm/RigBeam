@@ -41,7 +41,7 @@ The code is C# 5 for .NET Framework 4.5, so it builds and runs on any Windows 10
 | `src/OmniRig.cs` | Reads radios through OmniRig instead |
 | `src/Engine.cs` | Connects the radios to the antenna |
 | `src/Updater.cs` | Downloads and installs new releases |
-| `src/MainForm.cs`, `RadioCard.cs`, `RadioDialog.cs`, `SettingsDialog.cs`, `Theme.cs` | Windows |
+| `src/MainForm.cs`, `RadioCard.cs`, `RadioDialog.cs`, `SettingsDialog.cs`, `DiagnosticsPanel.cs`, `OmniRigDialog.cs`, `Theme.cs` | Windows |
 
 ## Tests
 
@@ -51,6 +51,6 @@ behind it. **With a real RCU-06 the tests move the antenna.**
 `OMNIRIG` tests the OmniRig side against `tests/FakeOmniRig.cs`. Registering that replaces a real OmniRig's registration,
 so use it only on a test machine.
 
-The RCU-06's calibrate, element-length and factory commands are left out on purpose.
+The RCU-06 command that changes and stores element lengths (12) is left out on purpose. They are only read.
 
 Hamlib is included unmodified; see `third-party/hamlib/README.txt` for its licences.

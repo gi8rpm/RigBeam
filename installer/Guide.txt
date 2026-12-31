@@ -51,6 +51,12 @@ SAFETY
    Retract        Pulls the elements in and pauses following until you turn it on again.
 
 
+   CONTROL BY HAND. Settings, Diagnostics works the antenna like the screen of the RCU-06: Up and Down (hold to keep
+   stepping), band buttons, a typed frequency, direction and Retract. It also shows the motors, element lengths and
+   firmware. These buttons act at once. Choosing a frequency or band turns following off, so that the radio does not
+   move the antenna back. "Follow radio again" turns it on. Nothing moves while a radio is seen transmitting.
+
+
 5. USE JTDX, WSJT-X OR A LOGGER AT THE SAME TIME
 
    Only one program can open a radio's COM port, so the programs have to share it. There are two ways. Choose one in

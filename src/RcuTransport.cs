@@ -107,6 +107,15 @@ namespace RigBeam
                         kHz = f;
                         if (distance > 0) Move(distance);
                         break;
+                    case RcuProtocol.CmdLengths:
+                        data = new byte[12];
+                        for (int k = 0; k < 3 && kHz > 0; k++)
+                        {
+                            int mm = (int)(142500000L / kHz * (105 - 5 * k) / 100);
+                            data[2 * k] = (byte)(mm & 255);
+                            data[2 * k + 1] = (byte)(mm >> 8);
+                        }
+                        break;
                     case RcuProtocol.CmdProgress:
                         data = new byte[] { (byte)(moving ? 0xE8 : 0), (byte)(moving ? 3 : 0), (byte)(Progress * 60), 0 };
                         break;

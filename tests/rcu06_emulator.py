@@ -37,6 +37,7 @@ while True:
                     freq = f; until = time.time() + 2; runs += 1
                     if len(data) == 3 and data[2] < 3: direction = data[2]
                     print("MOVE", freq, direction, "seq", seq, flush=True)
+            elif com == 9: reply = b"".join(int(x).to_bytes(2, "little") for x in ((10000, 9500, 9000, 0, 0, 0) if freq else [0] * 6))
             elif com == 10: reply = bytes([200, 0, int(max(0, 1 - (until - time.time()) / 2) * 60), 0]) if moving else bytes(4)
             else: code = 1; print("UNEXPECTED COMMAND", com, flush=True)
         else: print("repeat ignored, seq", seq, flush=True)

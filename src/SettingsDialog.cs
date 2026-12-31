@@ -21,10 +21,32 @@ namespace RigBeam
         readonly CheckBox hold, top, autostart, autoupdate;
         readonly Timer timer = new Timer();
 
-        public SettingsDialog(AppConfig c, Updater updater) : base("Settings", 600, 490)
+        public SettingsDialog(AppConfig c, Updater updater, Engine engine) : base("Settings", 600, 536)
         {
             config = c;
-            int y = 18;
+            const int bottom = 486;
+            Panel general = Put(new Panel(), 0, 50, 600, bottom - 50);
+            DiagnosticsPanel diagnostics = new DiagnosticsPanel(engine);
+            Put(diagnostics, 0, 50, 600, bottom - 50);
+            diagnostics.Visible = false;
+            Button first = Theme.Button("General", 110, null), second = Theme.Button("Diagnostics", 110, null);
+            EventHandler pick = delegate(object o, EventArgs e)
+            {
+                bool d = o == second;
+                general.Visible = !d;
+                diagnostics.Visible = d;
+                engine.ReadLengths = d;
+                Theme.Paint(first, d ? Theme.Raised : Theme.Accent, d ? Theme.Text : Theme.Ink);
+                Theme.Paint(second, d ? Theme.Accent : Theme.Raised, d ? Theme.Ink : Theme.Text);
+            };
+            first.Click += pick;
+            second.Click += pick;
+            Put(first, LabelX, 12, 110, 32);
+            Put(second, LabelX + 116, 12, 110, 32);
+            pick(first, EventArgs.Empty);
+            FormClosed += delegate { engine.ReadLengths = false; };
+            Page = general;
+            int y = 8;
             Caption("Read radios with", y);
             source = Combo(y, 410, false, "Read radios with", "Hamlib (built in)", "OmniRig");
             source.SelectedIndex = c.UseOmniRig ? 1 : 0;
@@ -59,7 +81,7 @@ namespace RigBeam
             autostart = Check("Start RigBeam with Windows", GetAutostart(), y, 410);
             y += 28;
             autoupdate = Check("Update RigBeam automatically", c.AutoUpdate, y, 410);
-            y += 46;
+            y = bottom - 50 - 26;
             Label about = Hint("", LabelX, y, 418, 20);
             MethodInvoker show = delegate
             {
@@ -71,12 +93,13 @@ namespace RigBeam
             timer.Tick += delegate { show(); };
             timer.Start();
             Disposed += delegate { timer.Dispose(); };
-            y += 28;
+            Label credit = Put(Theme.Label("Made by GI8RPM", Theme.Accent, 9.75f), 440, y, 140, 20);
+            credit.TextAlign = ContentAlignment.MiddleRight;
+            Page = this;
+            y = bottom + 2;
             Button check = Theme.Button("Check for updates", 140, delegate { updater.CheckNow(); show(); });
             check.Location = new Point(Theme.S(158), Theme.S(y));
             Controls.Add(check);
-            Label credit = Put(Theme.Label("Made by GI8RPM", Theme.Accent, 9.75f), 440, y - 28, 140, 20);
-            credit.TextAlign = ContentAlignment.MiddleRight;
             Button log = Theme.Button("Open log folder", 130, delegate
             {
                 try { Directory.CreateDirectory(AppConfig.Folder); Process.Start("explorer.exe", "\"" + AppConfig.Folder + "\""); } catch (Exception) { }
@@ -91,6 +114,7 @@ namespace RigBeam
             Controls.Add(log); Controls.Add(cancel); Controls.Add(save);
             AcceptButton = save;
             CancelButton = cancel;
+            diagnostics.EnterKey = delegate(Button b) { AcceptButton = b ?? save; };
         }
 
         void FillPorts(string select)

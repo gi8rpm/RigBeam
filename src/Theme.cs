@@ -107,9 +107,12 @@ namespace RigBeam
     class FormBase : Form
     {
         protected const int LabelX = 20, FieldX = 170;
+        /// <summary>Where Put adds controls: the dialog itself, or a tab of it.</summary>
+        protected Control Page;
 
         protected FormBase(string title, int width, int height)
         {
+            Page = this;
             Text = title;
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Theme.Back;
@@ -127,7 +130,7 @@ namespace RigBeam
         protected T Put<T>(T c, int x, int y, int w, int h) where T : Control
         {
             c.SetBounds(Theme.S(x), Theme.S(y), Theme.S(w), Theme.S(h));
-            Controls.Add(c);
+            Page.Controls.Add(c);
             return c;
         }
 

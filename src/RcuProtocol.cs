@@ -42,13 +42,12 @@ namespace RigBeam
 
     /// <summary>
     /// RCU-06 USB packet format, from Ultrabeam's "RCU-06 USB port description".
-    /// Only the published status, retract, frequency and progress commands are used. The calibrate,
-    /// element-length and factory commands are deliberately left out.
+    /// Command 12, which changes an element's length and stores it in the controller, is deliberately left out.
     /// </summary>
     public static class RcuProtocol
     {
         public const byte STX = 0xF5, ETX = 0xFA, DLE = 0xF6;
-        public const byte CmdStatus = 1, CmdRetract = 2, CmdFrequency = 3, CmdProgress = 10;
+        public const byte CmdStatus = 1, CmdRetract = 2, CmdFrequency = 3, CmdLengths = 9, CmdProgress = 10;
         public const byte Ok = 0, Bad = 1, BadParameter = 2, Error = 3;
 
         static byte Update(byte chk, byte b) { return (byte)(((chk ^ b) + 1) & 0xFF); }

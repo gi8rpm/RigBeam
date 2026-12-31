@@ -171,7 +171,7 @@ namespace RigBeam
         {
             string before = config.RcuPort;
             bool chosen;
-            using (SettingsDialog d = new SettingsDialog(config, updater))
+            using (SettingsDialog d = new SettingsDialog(config, updater, engine))
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 chosen = d.OmniRigChosen;

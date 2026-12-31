@@ -166,6 +166,27 @@ static class Tests
             Is(true, e.Antenna.Status.KHz != 18100, "stays retracted when the radio is tuned");
             e.SetFollow(true);
             Is(true, Wait(delegate { return e.Antenna.Status.KHz == 18100; }, 4000), "following again extends the elements");
+
+            // The Diagnostics tab
+            e.TuneTo(10125);
+            Is(true, Wait(delegate { return e.Antenna.Status.KHz == 10125; }, 4000), "a frequency chosen by hand");
+            Is(false, c.Follow, "that turns following off");
+            Client(14534, "F 24900000"); Thread.Sleep(2500);
+            Is(10125, e.Antenna.Status.KHz, "the radio no longer moves the antenna");
+            Is(null, e.Antenna.LengthsMm, "element lengths are read only when asked for");
+            e.ReadLengths = true;
+            Is(true, Wait(delegate { return e.Antenna.LengthsMm != null && e.Antenna.LengthsMm[0] > 1000 && e.Antenna.LengthsMm[5] == 0; }, 4000), "element lengths");
+            e.TuneTo(3700); Thread.Sleep(1000);
+            Is(10125, e.Antenna.Status.KHz, "out of range by hand is not sent");
+            Client(14534, "T 1"); Wait(delegate { return e.Rig(b).Transmitting; }, 3000);
+            e.TuneTo(14200); Thread.Sleep(1500);
+            Is(10125, e.Antenna.Status.KHz, "by hand also holds while transmitting");
+            Client(14534, "T 0"); Wait(delegate { return !e.Rig(b).Transmitting; }, 3000);
+            e.Retract(); Wait(delegate { return c.Retracted; }, 3000);
+            e.TuneTo(14200);
+            Is(true, Wait(delegate { return e.Antenna.Status.KHz == 14200 && !c.Retracted; }, 4000), "a frequency by hand extends retracted elements");
+            e.SetFollow(true);
+            Is(true, Wait(delegate { return e.Antenna.Status.KHz == 24900; }, 4000), "following the radio again");
         }
         finally { e.Dispose(); }
         Is(false, Client(14532, "F 14000000"), "Hamlib is stopped on exit");

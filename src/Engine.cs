@@ -16,6 +16,8 @@ namespace RigBeam
         public int TargetKHz;
         public string TransmittingRadio = "";
         public string Notice = "";        // result of the last button press, shown for a few seconds
+        public int DistanceMm;            // of the present movement
+        public int[] LengthsMm;           // element lengths for the present band; null = not read
     }
 
     /// <summary>Holds the radio connections and runs the antenna. All traffic to the RCU-06 is on one thread.</summary>
@@ -34,11 +36,16 @@ namespace RigBeam
         volatile AntennaSnapshot snapshot = new AntennaSnapshot();
         volatile bool reopen, forceFollow;
 
+        /// <summary>Set while the Diagnostics tab is open, to read the element lengths as well.</summary>
+        public volatile bool ReadLengths;
+
         IRcuTransport transport;
         RcuDecoder decoder = new RcuDecoder();
         int sequence;
         RcuStatus status;
-        int percent = -1;
+        int percent = -1, distance;
+        int[] lengths;
+        long nextLengths;
         string notice = "", offline = "";
         long noticeUntil, directionSentAt = -10000;
         BeamDirection directionSent;
@@ -83,6 +90,12 @@ namespace RigBeam
         public void TuneNow() { Post(DoTuneNow); }
         public void Retract() { Post(DoRetract); }
         public void SetDirection(BeamDirection d) { Post(delegate { DoDirection(d); }); }
+
+        /// <summary>
+        /// Moves the antenna to a frequency chosen by hand, as on the RCU-06 screen. Following is turned off, or the
+        /// radio would pull the antenna back.
+        /// </summary>
+        public void TuneTo(int kHz) { Post(delegate { DoTuneTo(kHz); }); }
 
         public void ReopenAntenna() { reopen = true; }
 
@@ -257,10 +270,24 @@ namespace RigBeam
             Report(result, "Tuning to " + Format.MHz(kHz) + " MHz");
         }
 
+        void DoTuneTo(int kHz)
+        {
+            if (kHz < Math.Max(1, status.MinMHz * 1000) || kHz > Math.Min(65535, status.MaxMHz * 1000 + 999))
+            {
+                Notice(Format.MHz(kHz) + " MHz is outside the antenna's range");
+                return;
+            }
+            Config.Follow = false;
+            Result result = SendFrequency(kHz, CurrentDirection(), "by hand");
+            if (result == Result.Ok) Config.Retracted = false;
+            Config.Save();
+            Report(result, "Tuning to " + Format.MHz(kHz) + " MHz");
+        }
+
         void DoDirection(BeamDirection d)
         {
             int kHz = status.KHz;
-            if (kHz == 0 || Config.Retracted) { Notice("The elements are retracted. Use Tune now first."); return; }
+            if (kHz == 0 || Config.Retracted) { Notice("The elements are retracted. Choose a frequency first."); return; }
             Report(SendFrequency(kHz, d, "direction"), "Direction: " + Format.Direction(d));
         }
 
@@ -364,11 +391,27 @@ namespace RigBeam
             }
             status = s;
             percent = -1;
+            distance = 0;
             if (s.Moving)
             {
                 RcuPacket q = Query(RcuProtocol.CmdProgress);
                 if (q != null && q.Com == RcuProtocol.Ok && q.Data.Length >= 4 && (q.Data[0] | q.Data[1]) != 0)
+                {
                     percent = Math.Min(100, (q.Data[2] | (q.Data[3] << 8)) * 100 / 60);
+                    distance = q.Data[0] | (q.Data[1] << 8);
+                }
+            }
+            if (!ReadLengths) lengths = null;
+            else if (lengths == null || clock.ElapsedMilliseconds >= nextLengths)
+            {
+                nextLengths = clock.ElapsedMilliseconds + 2000;
+                RcuPacket q = Query(RcuProtocol.CmdLengths);
+                if (q != null && q.Com == RcuProtocol.Ok && q.Data.Length >= 12)
+                {
+                    int[] mm = new int[6];
+                    for (int k = 0; k < 6; k++) mm[k] = q.Data[2 * k] | (q.Data[2 * k + 1] << 8);
+                    lengths = mm;
+                }
             }
             offline = "";
             return true;
@@ -385,6 +428,7 @@ namespace RigBeam
             if (transport != null) transport.Dispose();
             transport = null;
             status = null;
+            lengths = null;
         }
 
         void Publish(FollowState state)
@@ -395,6 +439,8 @@ namespace RigBeam
             a.Moving = status != null && status.Moving;
             a.Message = a.Online ? "" : offline.Length > 0 ? offline : "Connecting to the RCU-06";
             a.Percent = percent;
+            a.DistanceMm = distance;
+            a.LengthsMm = lengths;
             a.Follow = state;
             a.TargetKHz = logic.TargetKHz;
             a.TransmittingRadio = TransmittingRadio();
