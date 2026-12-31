@@ -1,17 +1,57 @@
-# Temporary, this branch only.
+# Temporary, this branch only: the real OmniRig, an emulated IC-7300MK2 and RigBeam.
 name: Real OmniRig
 on: { push: { branches: [omnirig] } }
 permissions: { contents: read }
 jobs:
   try:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - name: Radio files
+      - uses: actions/checkout@v6
+      - shell: cmd
+        run: build.bat
+      - name: Virtual COM ports
         shell: powershell
         run: |
-          Invoke-WebRequest https://www.dxatlas.com/OmniRig/Files/RigIni.zip -OutFile r.zip -UseBasicParsing
-          Expand-Archive r.zip r
-          Get-ChildItem r -Recurse | Where Name -like '*7300*' | Select Name, Length, LastWriteTime | Format-Table -Auto
-          "NEWEST"; Get-ChildItem r -Recurse | Sort LastWriteTime -Desc | Select -First 5 Name, LastWriteTime | Format-Table -Auto
-          Get-ChildItem r -Recurse | Where Name -like '*7300*' | ForEach { "##### $($_.Name)"; Get-Content $_.FullName }
+          curl.exe -sSL -o c.zip "https://sourceforge.net/projects/com0com/files/com0com/3.0.0.0/com0com-3.0.0.0-i386-and-x64-signed.zip/download"
+          Expand-Archive c.zip c; Get-ChildItem c -Recurse -Filter *.exe | Select FullName
+          $exe = (Get-ChildItem c -Recurse -Filter '*x64*.exe' | Select -First 1).FullName
+          7z x $exe -ocx -y | Out-Null
+          Get-ChildItem cx -Recurse -Include *.sys, *.cat | ForEach {
+            $c = (Get-AuthenticodeSignature $_.FullName).SignerCertificate
+            if ($c) { $s = New-Object Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher','LocalMachine'; $s.Open('ReadWrite'); $s.Add($c); $s.Close(); $c.Subject } }
+          $env:CNC_INSTALL_CNCA0_CNCB0_PORTS = 'NO'; $env:CNC_INSTALL_COMX_COMX_PORTS = 'NO'
+          $p = Start-Process $exe '/S' -PassThru; $p.WaitForExit(90000)
+          Set-Location "${env:ProgramFiles(x86)}\com0com"
+          $q = Start-Process .\setupc.exe '--silent --output out.txt install PortName=COM11 PortName=COM12' -PassThru; $q.WaitForExit(90000); Get-Content out.txt
+          Start-Sleep 5; [IO.Ports.SerialPort]::GetPortNames()
+      - name: OmniRig and the radio
+        shell: powershell
+        run: |
+          Invoke-WebRequest https://www.dxatlas.com/OmniRig/Files/OmniRig.zip -OutFile o.zip -UseBasicParsing; Expand-Archive o.zip o
+          $p = Start-Process o\OmniRigSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru; $p.WaitForExit(60000)
+          $rigs = "${env:ProgramFiles(x86)}\Afreet\OmniRig\Rigs"
+          Copy-Item trial\IC-7300MK2-DATA.ini $rigs; Copy-Item trial\official-MK2.ini $rigs\OFFICIAL.ini
+          pip install -q pyserial
+          $set = "$env:APPDATA\Afreet\Products\OmniRig"; New-Item -ItemType Directory -Force $set | Out-Null
+          $data = "$env:APPDATA\RigBeam"; New-Item -ItemType Directory -Force $data | Out-Null
+          foreach ($rig in 'OFFICIAL', 'IC-7300MK2-DATA') {
+            "=================== $rig"
+            "[RIG1]`r`nRigType=$rig`r`nPort=11`r`nBaudRate=8`r`nPollMs=500`r`nTimeoutMs=4000`r`n[Debug]`r`nLog=1" | Set-Content "$set\OmniRig.ini" -Encoding ascii
+            Remove-Item "$data\log.txt" -ErrorAction SilentlyContinue
+            '<?xml version="1.0"?><AppConfig><RcuPort>SIMULATOR</RcuPort><UseOmniRig>true</UseOmniRig><AutoUpdate>false</AutoUpdate></AppConfig>' | Set-Content "$data\settings.xml" -Encoding UTF8
+            $emu = Start-Process python '-u trial\mk2_emulator.py COM12' -PassThru -RedirectStandardOutput emu.txt -RedirectStandardError emuerr.txt
+            Start-Sleep 2
+            $app = Start-Process build\RigBeam.exe -PassThru
+            $o = New-Object -ComObject OmniRig.OmniRigX; $r = $o.Rig1
+            for ($i = 0; $i -lt 10; $i++) { Start-Sleep 3; "{0,2}s  {1}  freq {2}  tx {3}  mode {4:X}" -f (3*$i+3), $r.StatusStr, $r.GetRxFrequency(), ($r.Tx -eq 0x400000), $r.Mode }
+            "tune to 21074 as JTDX would, DIG-U, transmit"
+            $r.SetSimplexMode(21074000); $r.Mode = 0x08000000; Start-Sleep 5
+            $r.Tx = 0x400000; Start-Sleep 3; "transmitting: $($r.Tx -eq 0x400000)  freq $($r.GetRxFrequency())"; $r.Tx = 0x200000; Start-Sleep 3; "transmitting: $($r.Tx -eq 0x400000)"
+            $app.CloseMainWindow() | Out-Null; $app.WaitForExit(15000) | Out-Null
+            "--- RigBeam log"; Get-Content "$data\log.txt"
+            [Runtime.InteropServices.Marshal]::FinalReleaseComObject($r) | Out-Null; [Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) | Out-Null
+            Start-Sleep 4; Get-Process OmniRig -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Process $emu -Force
+            "--- radio"; Get-Content emu.txt | Group-Object | ForEach { "$($_.Count) x $($_.Name)" }; Get-Content emuerr.txt
+            "--- OmniRig problems"; Get-Content "$set\OmniRig.log" | Where { $_ -match '\{!\}' } | ForEach { $_ -replace '^[\d:.]+\s+', '' } | Group-Object | Sort Count -Desc | Select -First 8 | ForEach { "$($_.Count) x $($_.Name)" }
+          }
