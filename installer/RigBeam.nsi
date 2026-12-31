@@ -1,4 +1,4 @@
-; RigBeam installer. Build with: makensis /DVERSION=1.3.0 installer/RigBeam.nsi  (after building build/RigBeam.exe)
+; RigBeam installer. Build with: makensis /DVERSION=1.4.0 installer/RigBeam.nsi  (after building build/RigBeam.exe)
 ; Installs for the current user only, so updates need no administrator prompt.
 ; RigBeam runs it with /S /UPDATE to update itself.
 Unicode true
@@ -8,7 +8,7 @@ Unicode true
 !include FileFunc.nsh
 
 !ifndef VERSION
-  !define VERSION "1.3.0"
+  !define VERSION "1.4.0"
 !endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\RigBeam"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"

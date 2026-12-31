@@ -54,6 +54,13 @@ namespace RigBeam
         int kHz = 14150, lastSeq = -1;
         byte direction;
         int moveStart, moveMs;
+        readonly Dictionary<string, int> corrections = new Dictionary<string, int>(); // element lengths changed by the user
+
+        int Band { get { return Math.Max(0, Array.IndexOf(Names, Format.Band(kHz))); } }
+        static readonly string[] Names = { "40 m", "30 m", "20 m", "17 m", "15 m", "12 m", "10 m", "6 m" };
+        string Key(int element) { return Band + "/" + direction + "/" + element; }
+        int Standard(int element) { return element > 2 || kHz == 0 ? 0 : (int)(142500000L / kHz * (105 - 5 * element) / 100); }
+        int Correction(int element) { int c; return corrections.TryGetValue(Key(element), out c) ? c : 0; }
 
         double Progress
         {
@@ -93,7 +100,7 @@ namespace RigBeam
                 switch (p.Com)
                 {
                     case RcuProtocol.CmdStatus:
-                        data = new byte[] { 0, 0, 0, (byte)(kHz & 255), (byte)(kHz >> 8), 0, direction, 0, 0,
+                        data = new byte[] { 42, 4, 0, (byte)(kHz & 255), (byte)(kHz >> 8), (byte)Band, direction, 0, 0,
                             (byte)(moving ? 7 : 0), 6, 54 };
                         break;
                     case RcuProtocol.CmdRetract:
@@ -111,10 +118,17 @@ namespace RigBeam
                         data = new byte[12];
                         for (int k = 0; k < 3 && kHz > 0; k++)
                         {
-                            int mm = (int)(142500000L / kHz * (105 - 5 * k) / 100);
+                            int mm = Standard(k) + Correction(k);
                             data[2 * k] = (byte)(mm & 255);
                             data[2 * k + 1] = (byte)(mm >> 8);
                         }
+                        break;
+                    case RcuProtocol.CmdSetLength:
+                        int element = p.Data.Length == 4 ? p.Data[0] : 9;
+                        int wanted = p.Data.Length == 4 ? p.Data[2] | (p.Data[3] << 8) : 0;
+                        if (element > 5 || Standard(element) == 0 || Math.Abs(wanted - Standard(element)) > 300) { code = RcuProtocol.BadParameter; break; }
+                        corrections[Key(element)] = wanted - Standard(element);
+                        Move(0);
                         break;
                     case RcuProtocol.CmdProgress:
                         data = new byte[] { (byte)(moving ? 0xE8 : 0), (byte)(moving ? 3 : 0), (byte)(Progress * 60), 0 };

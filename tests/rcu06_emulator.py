@@ -8,6 +8,11 @@ m, s = pty.openpty(); tty.setraw(s)
 if os.path.islink(link): os.unlink(link)
 os.symlink(os.ttyname(s), link)
 freq, direction, last, until, count, runs = 14150, 0, None, 0.0, 0, 0
+BANDS = (7000, 10100, 14000, 18068, 21000, 24890, 28000, 50000)
+band = lambda: max(0, sum(freq >= b for b in BANDS) - 1)
+custom = {}
+standard = lambda e: 142500000 // freq * (100 - 4 * e) // 100 if freq and e < 3 else 0
+length = lambda e: standard(e) + custom.get((freq // 1000, direction, e), 0)
 def checksum(bs):
     c = 0x55
     for b in bs: c = ((c ^ b) + 1) & 0xFF
@@ -28,7 +33,7 @@ while True:
         seq, com, data = buf[0], buf[1], buf[2:-1]
         code, reply, moving = 0, b"", time.time() < until
         if not (seq > 127 and seq == last):
-            if com == 1: reply = bytes([41, 4, 0, freq & 255, freq >> 8, 3, direction, 0, 0, 7 if moving else 0, 6, 54])
+            if com == 1: reply = bytes([42, 4, 0, freq & 255, freq >> 8, band(), direction, 0, 0, 7 if moving else 0, 6, 54])
             elif com == 2: until, freq = time.time() + 2, 0; runs += 1; print("RETRACT", flush=True)
             elif com == 3:
                 f = data[0] | data[1] << 8
@@ -37,7 +42,11 @@ while True:
                     freq = f; until = time.time() + 2; runs += 1
                     if len(data) == 3 and data[2] < 3: direction = data[2]
                     print("MOVE", freq, direction, "seq", seq, flush=True)
-            elif com == 9: reply = b"".join(int(x).to_bytes(2, "little") for x in ((10000, 9500, 9000, 0, 0, 0) if freq else [0] * 6))
+            elif com == 9: reply = b"".join(length(e).to_bytes(2, "little") for e in range(6))
+            elif com == 12:
+                e, mm = data[0], data[2] | data[3] << 8
+                if len(data) != 4 or data[1] != 0 or e > 5 or not length(e) or abs(mm - standard(e)) > 300: code = 2
+                else: custom[freq // 1000, direction, e] = mm - standard(e); until = time.time() + 1; print("LENGTH", freq, direction, "element", e, mm, flush=True)
             elif com == 10: reply = bytes([200, 0, int(max(0, 1 - (until - time.time()) / 2) * 60), 0]) if moving else bytes(4)
             else: code = 1; print("UNEXPECTED COMMAND", com, flush=True)
         else: print("repeat ignored, seq", seq, flush=True)

@@ -56,6 +56,19 @@ SAFETY
    firmware. These buttons act at once. Choosing a frequency or band turns following off, so that the radio does not
    move the antenna back. "Follow radio again" turns it on. Nothing moves while a radio is seen transmitting.
 
+   ELEMENT LENGTHS. Settings, Diagnostics can also change the length of each element, on RCU-06 firmware 4.42 or later.
+   For experienced users: Ultrabeam sets these lengths for every band, and a change alters the SWR and the pattern.
+      1. Choose the band and the direction. A change applies only to those.
+      2. Tick "Change element lengths for this band and direction", then choose the element and the step.
+      3. Press Shorter or Longer. Longer elements resonate lower, shorter ones higher.
+      4. Leave the control box on until the yellow "storing the change" line has gone.
+      5. Check the SWR on low power. Stop transmitting before the next change.
+   "Undo all" puts back the lengths from before the first change on that band and direction. It works only at the
+   frequency where they were read, so it may first show "Go to" with that frequency. "Factory Default" in the control
+   box's own Modify Elements menu restores Ultrabeam's lengths. Every change is listed in element-changes.txt in the log
+   folder.
+
+
 
 5. USE JTDX, WSJT-X OR A LOGGER AT THE SAME TIME
 

@@ -19,6 +19,9 @@ namespace RigBeam
         public BeamDirection Direction;
         public bool DisplayOff;
 
+        /// <summary>Changing element lengths came with firmware 4.42.</summary>
+        public bool CanSetLengths { get { return FirmwareMajor > 4 || FirmwareMajor == 4 && FirmwareMinor >= 42; } }
+
         public bool Moving { get { return MotorBits != 0; } }
 
         public static RcuStatus Parse(byte[] d)
@@ -42,12 +45,12 @@ namespace RigBeam
 
     /// <summary>
     /// RCU-06 USB packet format, from Ultrabeam's "RCU-06 USB port description".
-    /// Command 12, which changes an element's length and stores it in the controller, is deliberately left out.
+    /// Command 12 changes an element's length for the present band and direction, and the controller stores it.
     /// </summary>
     public static class RcuProtocol
     {
         public const byte STX = 0xF5, ETX = 0xFA, DLE = 0xF6;
-        public const byte CmdStatus = 1, CmdRetract = 2, CmdFrequency = 3, CmdLengths = 9, CmdProgress = 10;
+        public const byte CmdStatus = 1, CmdRetract = 2, CmdFrequency = 3, CmdLengths = 9, CmdProgress = 10, CmdSetLength = 12;
         public const byte Ok = 0, Bad = 1, BadParameter = 2, Error = 3;
 
         static byte Update(byte chk, byte b) { return (byte)(((chk ^ b) + 1) & 0xFF); }

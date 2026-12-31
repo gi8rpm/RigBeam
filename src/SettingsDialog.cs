@@ -21,10 +21,10 @@ namespace RigBeam
         readonly CheckBox hold, top, autostart, autoupdate;
         readonly Timer timer = new Timer();
 
-        public SettingsDialog(AppConfig c, Updater updater, Engine engine) : base("Settings", 600, 536)
+        public SettingsDialog(AppConfig c, Updater updater, Engine engine) : base("Settings", 600, 560)
         {
             config = c;
-            const int bottom = 486;
+            const int bottom = 510;
             Panel general = Put(new Panel(), 0, 50, 600, bottom - 50);
             DiagnosticsPanel diagnostics = new DiagnosticsPanel(engine);
             Put(diagnostics, 0, 50, 600, bottom - 50);

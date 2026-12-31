@@ -18,6 +18,8 @@ namespace RigBeam
         public string Notice = "";        // result of the last button press, shown for a few seconds
         public int DistanceMm;            // of the present movement
         public int[] LengthsMm;           // element lengths for the present band; null = not read
+        public OriginalLengths Original;  // as they were before RigBeam changed them; null = not changed
+        public int SavingSeconds;         // the controller must stay switched on for this long
     }
 
     /// <summary>Holds the radio connections and runs the antenna. All traffic to the RCU-06 is on one thread.</summary>
@@ -45,7 +47,7 @@ namespace RigBeam
         RcuStatus status;
         int percent = -1, distance;
         int[] lengths;
-        long nextLengths;
+        long nextLengths, savingUntil;
         string notice = "", offline = "";
         long noticeUntil, directionSentAt = -10000;
         BeamDirection directionSent;
@@ -96,6 +98,18 @@ namespace RigBeam
         /// radio would pull the antenna back.
         /// </summary>
         public void TuneTo(int kHz) { Post(delegate { DoTuneTo(kHz); }); }
+
+        /// <summary>
+        /// Changes one element (0 to 5) for the present band and direction. The frequency and direction are the ones the
+        /// user was looking at; if the antenna is elsewhere by now, nothing is changed.
+        /// </summary>
+        public void SetLength(int element, int mm, int kHz, BeamDirection d) { Post(delegate { DoSetLengths(new int[] { element }, new int[] { mm }, kHz, d); }); }
+
+        /// <summary>Puts back the lengths from before RigBeam's first change on this band and direction.</summary>
+        public void RestoreLengths(OriginalLengths o)
+        {
+            Post(delegate { DoSetLengths(new int[] { 0, 1, 2, 3, 4, 5 }, o.Millimetres, o.KHz, (BeamDirection)o.Direction); });
+        }
 
         public void ReopenAntenna() { reopen = true; }
 
@@ -284,6 +298,97 @@ namespace RigBeam
             Report(result, "Tuning to " + Format.MHz(kHz) + " MHz");
         }
 
+        const int MaxChangeMm = 200; // at once; the controller has its own limit for the total
+
+        void DoSetLengths(int[] elements, int[] wanted, int kHz, BeamDirection d)
+        {
+            if (!Retry(PollStatus)) { Notice("The RCU-06 did not answer"); return; }
+            if (!status.CanSetLengths) { Notice("This needs RCU-06 firmware 4.42 or later"); return; }
+            if (status.Mode != 0) { Notice("Close the menu on the control box first"); return; }
+            if (status.Moving) { Notice("Wait until the elements have stopped"); return; }
+            if (status.KHz == 0 || status.KHz != kHz || status.Direction != d) { Notice("The antenna has moved. No length was changed."); return; }
+            if (!Retry(ReadElementLengths)) { Notice("The element lengths could not be read. Nothing was changed."); return; }
+
+            int[] was = lengths;
+            Config.Follow = false; // or the radio could change the band in the middle of it
+            if (Original() == null)
+            {
+                OriginalLengths o = new OriginalLengths();
+                o.Simulated = Simulated;
+                o.Band = status.Band; o.Direction = (int)d; o.KHz = kHz; o.Millimetres = was;
+                List<OriginalLengths> all = new List<OriginalLengths>(Config.Originals);
+                all.Add(o);
+                Config.Originals = all;
+            }
+            Config.Save();
+
+            string done = "";
+            for (int i = 0; i < elements.Length; i++)
+            {
+                int e = elements[i], mm = wanted[e < wanted.Length && elements.Length > 1 ? e : i];
+                if (was[e] == mm || was[e] == 0 && elements.Length > 1) continue;
+                if (was[e] == 0 || mm <= 0 || mm > 65535) { Notice("Element " + (e + 1) + " is not used on this band"); break; }
+                if (Math.Abs(mm - was[e]) > MaxChangeMm) { Notice("Not sent: more than " + MaxChangeMm + " mm at once"); break; }
+                string what = Format.Band(kHz) + " " + Format.Direction(d) + " at " + Format.MHz(kHz) + " MHz, element " + (e + 1) + ": " + was[e] + " -> " + mm + " mm";
+                Result r = Send(RcuProtocol.CmdSetLength, new byte[] { (byte)e, 0, (byte)(mm & 0xFF), (byte)(mm >> 8) }, what);
+                Log.Element(what + (Simulated ? " (simulator)" : "") + (r == Result.Ok ? "" : "  NOT DONE: " + r));
+                if (r == Result.Ok)
+                {
+                    done = "Element " + (e + 1) + ": " + mm + " mm";
+                    savingUntil = clock.ElapsedMilliseconds + 15000; // stored 12 seconds after the last change
+                    continue;
+                }
+                if (r == Result.Refused) Notice("The RCU-06 refused " + mm + " mm: too short, too long or too far from standard");
+                else Report(r, "");
+                done = "";
+                break;
+            }
+            if (done.Length > 0) Notice(elements.Length > 1 ? "Original lengths put back" : done);
+            else if (elements.Length > 1 && clock.ElapsedMilliseconds >= noticeUntil) Notice("The lengths are the original ones already");
+            // Only a fresh reading may decide that nothing is changed any more. If replies were lost, keep the original.
+            lengths = null;
+            bool fresh = Retry(ReadElementLengths);
+
+            OriginalLengths first = Original();
+            if (first != null && fresh && first.KHz == kHz && Same(first.Millimetres, lengths))
+            {
+                Config.Originals = Config.Originals.FindAll(delegate(OriginalLengths x) { return x != first; });
+                Config.Save();
+            }
+        }
+
+        static bool Retry(Func<bool> read) { return read() || read() || read(); }
+
+        static bool Same(int[] a, int[] b)
+        {
+            for (int i = 0; i < 6; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        bool Simulated { get { return Config.RcuPort == SimulatorTransport.PortName; } }
+
+        OriginalLengths Original()
+        {
+            if (status == null || status.KHz == 0) return null;
+            bool simulated = Simulated;
+            int band = status.Band, d = (int)status.Direction;
+            return Config.Originals.Find(delegate(OriginalLengths o)
+            {
+                return o.Simulated == simulated && o.Band == band && o.Direction == d && o.Millimetres != null && o.Millimetres.Length == 6;
+            });
+        }
+
+        bool ReadElementLengths()
+        {
+            nextLengths = clock.ElapsedMilliseconds + 2000;
+            RcuPacket q = Query(RcuProtocol.CmdLengths);
+            if (q == null || q.Com != RcuProtocol.Ok || q.Data.Length < 12) return false;
+            int[] mm = new int[6];
+            for (int k = 0; k < 6; k++) mm[k] = q.Data[2 * k] | (q.Data[2 * k + 1] << 8);
+            lengths = mm;
+            return true;
+        }
+
         void DoDirection(BeamDirection d)
         {
             int kHz = status.KHz;
@@ -389,6 +494,7 @@ namespace RigBeam
                 Config.Retracted = true;
                 Config.Save();
             }
+            bool changed = status == null || status.KHz != s.KHz || status.Direction != s.Direction;
             status = s;
             percent = -1;
             distance = 0;
@@ -402,16 +508,10 @@ namespace RigBeam
                 }
             }
             if (!ReadLengths) lengths = null;
-            else if (lengths == null || clock.ElapsedMilliseconds >= nextLengths)
+            else if (changed || lengths == null || clock.ElapsedMilliseconds >= nextLengths)
             {
-                nextLengths = clock.ElapsedMilliseconds + 2000;
-                RcuPacket q = Query(RcuProtocol.CmdLengths);
-                if (q != null && q.Com == RcuProtocol.Ok && q.Data.Length >= 12)
-                {
-                    int[] mm = new int[6];
-                    for (int k = 0; k < 6; k++) mm[k] = q.Data[2 * k] | (q.Data[2 * k + 1] << 8);
-                    lengths = mm;
-                }
+                if (changed) lengths = null; // never show the lengths of another band
+                ReadElementLengths();
             }
             offline = "";
             return true;
@@ -441,6 +541,8 @@ namespace RigBeam
             a.Percent = percent;
             a.DistanceMm = distance;
             a.LengthsMm = lengths;
+            a.Original = Original();
+            a.SavingSeconds = (int)Math.Max(0, (savingUntil - clock.ElapsedMilliseconds + 999) / 1000);
             a.Follow = state;
             a.TargetKHz = logic.TargetKHz;
             a.TransmittingRadio = TransmittingRadio();

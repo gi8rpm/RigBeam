@@ -51,6 +51,7 @@ behind it. **With a real RCU-06 the tests move the antenna.**
 `OMNIRIG` tests the OmniRig side against `tests/FakeOmniRig.cs`. Registering that replaces a real OmniRig's registration,
 so use it only on a test machine.
 
-The RCU-06 command that changes and stores element lengths (12) is left out on purpose. They are only read.
+Element lengths (command 12) are stored permanently by the controller. `Engine.DoSetLengths` holds all the checks; keep
+any new way of changing them behind it.
 
 Hamlib is included unmodified; see `third-party/hamlib/README.txt` for its licences.

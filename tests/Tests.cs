@@ -42,6 +42,9 @@ static class Tests
         RcuStatus s = RcuStatus.Parse(new byte[] { 41, 4, 0, 0xB0, 0x36, 3, 0x72, 2, 0, 5, 6, 54 });
         Is("4.41 14000 Bidirectional True True 6-54", s.FirmwareMajor + "." + s.FirmwareMinor + " " + s.KHz + " " + s.Direction + " " + s.DisplayOff + " " + s.Moving + " " + s.MinMHz + "-" + s.MaxMHz, "status fields");
         Is(null, RcuStatus.Parse(new byte[11]), "short status rejected");
+        Is(false, s.CanSetLengths, "firmware 4.41 cannot change lengths");
+        s.FirmwareMinor = 42;
+        Is(true, s.CanSetLengths, "firmware 4.42 can");
     }
 
     static FollowInput In(string radio, double kHz, int ant, long now)
@@ -185,6 +188,39 @@ static class Tests
             e.Retract(); Wait(delegate { return c.Retracted; }, 3000);
             e.TuneTo(14200);
             Is(true, Wait(delegate { return e.Antenna.Status.KHz == 14200 && !c.Retracted; }, 4000), "a frequency by hand extends retracted elements");
+
+            // Element lengths
+            Func<int, int> mm = delegate(int k) { return e.Antenna.LengthsMm == null ? 0 : e.Antenna.LengthsMm[k]; };
+            Action still = delegate { Wait(delegate { return e.Antenna.Status.KHz == 14200 && !e.Antenna.Moving && mm(0) > 0; }, 15000); Thread.Sleep(1200); };
+            BeamDirection way = e.Antenna.Status.Direction;
+            still();
+            int len = mm(0), len2 = mm(1);
+            e.SetLength(0, len + 10, 14200, way);
+            Is(true, Wait(delegate { return mm(0) == len + 10; }, 4000), "element 1 is 10 mm longer");
+            Is(len2, mm(1), "element 2 is unchanged");
+            Is(true, e.Antenna.SavingSeconds > 5, "storing is announced");
+            Is(len, e.Antenna.Original == null ? 0 : e.Antenna.Original.Millimetres[0], "the original is kept");
+            still();
+            e.SetLength(0, len + 25, 14200, way); Wait(delegate { return mm(0) == len + 25; }, 4000);
+            Is(len, e.Antenna.Original.Millimetres[0], "still the first original after a second change");
+            still();
+            e.SetLength(0, len + 500, 14200, way); Thread.Sleep(1500);
+            Is(len + 25, mm(0), "a big jump is not sent");
+            e.SetLength(0, len, 14100, way); Thread.Sleep(1500);
+            Is(len + 25, mm(0), "not changed for another frequency than the one on the screen");
+            e.SetLength(5, 1000, 14200, way); Thread.Sleep(1500);
+            Is(0, mm(5), "an unused element is not changed");
+            Client(14534, "T 1"); Wait(delegate { return e.Rig(b).Transmitting; }, 3000);
+            e.SetLength(0, len + 30, 14200, way); Thread.Sleep(1500);
+            Is(len + 25, mm(0), "lengths hold while transmitting");
+            Client(14534, "T 0"); Wait(delegate { return !e.Rig(b).Transmitting; }, 3000);
+            e.TuneTo(21200); Wait(delegate { return e.Antenna.Status.KHz == 21200; }, 4000);
+            Is(null, e.Antenna.Original, "another band has no changes");
+            e.TuneTo(14200); still();
+            Is(len + 25, mm(0), "the change is still there on the first band");
+            e.RestoreLengths(e.Antenna.Original);
+            Is(true, Wait(delegate { return mm(0) == len && e.Antenna.Original == null; }, 5000), "undo puts the original back");
+
             e.SetFollow(true);
             Is(true, Wait(delegate { return e.Antenna.Status.KHz == 24900; }, 4000), "following the radio again");
         }

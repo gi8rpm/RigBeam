@@ -19,20 +19,26 @@ namespace RigBeam
         static readonly int[] BandKHz = { 7100, 10125, 14175, 18118, 21225, 24940, 28500, 50150 };
         /// <summary>Where the antenna last was on each band since RigBeam started, as the control box remembers it.</summary>
         static readonly Dictionary<string, int> last = new Dictionary<string, int>();
-        static int stepIndex = 2;
+        static readonly int[] StepsMm = { 1, 2, 5, 10, 25 };
+        static int stepIndex = 2, stepMmIndex = 2;
 
         /// <summary>Tells the dialog which button Enter presses; null for its usual one.</summary>
         public Action<Button> EnterKey;
 
         readonly Engine engine;
-        readonly Label frequency, state, line, details;
-        readonly Button down, up, go, retract, follow;
+        readonly Label frequency, state, line, details, length;
+        readonly Button down, up, go, retract, follow, shorter, longer, restore;
+        readonly CheckBox unlock;
+        readonly ComboBox element, stepMm;
         readonly Button[] bands = new Button[8], directions = new Button[3];
         readonly ComboBox step;
         readonly TextBox entry;
         readonly Timer timer = new Timer();
-        int chosen, chosenAt, held, heldSince, repeatAt; // chosen = frequency picked with the buttons; 0 = none
-        bool sent, mouseStep;
+        int chosen, chosenAt, heldSince, repeatAt; // chosen = frequency picked with the buttons; 0 = none
+        int wantedMm, wantedAt, wantedElement, wantedKHz; // length picked with the buttons; 0 = none
+        BeamDirection wantedDirection;
+        Action held;                               // what the button that is held down repeats
+        bool sent, sentMm, mouseStep;
 
         public DiagnosticsPanel(Engine e)
         {
@@ -46,16 +52,11 @@ namespace RigBeam
             line.TextAlign = ContentAlignment.MiddleLeft;
             line.Padding = new Padding(Theme.S(10), 0, 0, 0);
 
-            down = Add(StepButton("Down", -1), 20, 96, 92, 44);
-            up = Add(StepButton("Up", 1), 118, 96, 92, 44);
+            down = Add(StepButton("Down", delegate { StepBy(-1); }), 20, 96, 92, 44);
+            up = Add(StepButton("Up", delegate { StepBy(1); }), 118, 96, 92, 44);
             Label by = Add(Theme.Label("by", Theme.Muted, 9.75f), 220, 104, 22, 28);
             by.TextAlign = ContentAlignment.MiddleLeft;
-            step = new ComboBox();
-            step.DropDownStyle = ComboBoxStyle.DropDownList;
-            step.FlatStyle = FlatStyle.Flat;
-            step.BackColor = Theme.Panel;
-            step.ForeColor = Theme.Text;
-            step.AccessibleName = "Step";
+            step = Drop("Step");
             foreach (int k in StepsKHz) step.Items.Add(k < 1000 ? k + " kHz" : "1 MHz");
             step.SelectedIndex = stepIndex;
             step.SelectedIndexChanged += delegate { stepIndex = step.SelectedIndex; };
@@ -97,9 +98,30 @@ namespace RigBeam
             Label hint = Add(Theme.Label("Choosing a frequency or band here turns following off, so that the radio does not move the antenna back.", Theme.Muted, 8.75f), 182, 246, 398, 34);
             hint.TextAlign = ContentAlignment.MiddleLeft;
 
-            details = Add(Theme.Label("", Theme.Muted, 9f), 20, 292, 560, 136);
+            details = Add(Theme.Label("", Theme.Muted, 9f), 20, 290, 560, 84);
             details.BackColor = Theme.Panel;
-            details.Padding = new Padding(Theme.S(10), Theme.S(8), Theme.S(10), 0);
+            details.Padding = new Padding(Theme.S(10), Theme.S(7), Theme.S(10), 0);
+
+            unlock = new CheckBox();
+            unlock.Text = "Change element lengths for this band and direction";
+            unlock.UseMnemonic = false;
+            unlock.ForeColor = Theme.Text;
+            Add(unlock, 20, 384, 400, 26);
+            unlock.CheckedChanged += delegate { if (unlock.Checked && !Confirm()) unlock.Checked = false; wantedMm = 0; };
+            element = Drop("Element");
+            Add(element, 20, 418, 100, 26);
+            element.SelectedIndexChanged += delegate { wantedMm = 0; };
+            length = Add(Theme.Label("", Theme.Text, 12f), 128, 414, 92, 34);
+            length.TextAlign = ContentAlignment.MiddleRight;
+            shorter = Add(StepButton("Shorter", delegate { StepLength(-1); }), 230, 414, 76, 34);
+            longer = Add(StepButton("Longer", delegate { StepLength(1); }), 312, 414, 76, 34);
+            shorter.Font = longer.Font = Theme.Font(9.75f, false);
+            stepMm = Drop("Length step");
+            foreach (int k in StepsMm) stepMm.Items.Add(k + " mm");
+            stepMm.SelectedIndex = stepMmIndex;
+            stepMm.SelectedIndexChanged += delegate { stepMmIndex = stepMm.SelectedIndex; };
+            Add(stepMm, 394, 418, 74, 26);
+            restore = Add(Theme.Button("Undo all", 106, delegate { Restore(); }), 474, 414, 106, 34);
 
             timer.Interval = 80;
             timer.Tick += delegate { Tick(); };
@@ -115,7 +137,7 @@ namespace RigBeam
         }
 
         /// <summary>A button that steps once when pressed and keeps stepping while it is held.</summary>
-        Button StepButton(string text, int way)
+        Button StepButton(string text, Action way)
         {
             Button b = Theme.Button(text, 92, null);
             b.Font = Theme.Font(12f, true);
@@ -125,12 +147,12 @@ namespace RigBeam
                 mouseStep = true;
                 held = way;
                 heldSince = repeatAt = Environment.TickCount;
-                StepBy(way);
+                way();
             };
-            b.MouseUp += delegate { held = 0; };
-            b.MouseCaptureChanged += delegate { held = 0; };
+            b.MouseUp += delegate { held = null; };
+            b.MouseCaptureChanged += delegate { held = null; };
             // A click with the mouse was handled above. This is for the keyboard.
-            b.Click += delegate { if (!mouseStep) StepBy(way); mouseStep = false; };
+            b.Click += delegate { if (!mouseStep) way(); mouseStep = false; };
             return b;
         }
 
@@ -178,11 +200,11 @@ namespace RigBeam
 
         void Tick()
         {
-            if (!Visible) { held = 0; return; }
-            if (held != 0 && Since(heldSince) > 450 && Since(repeatAt) > 110) { repeatAt = Environment.TickCount; StepBy(held); }
+            if (!Visible) { held = null; return; }
+            if (held != null && Since(heldSince) > 450 && Since(repeatAt) > 110) { repeatAt = Environment.TickCount; held(); }
             AntennaSnapshot a = engine.Antenna;
             if (!a.Online) chosen = 0;
-            if (chosen > 0 && !sent && held == 0 && Since(chosenAt) > 600)
+            if (chosen > 0 && !sent && held == null && Since(chosenAt) > 600)
             {
                 sent = true;
                 chosenAt = Environment.TickCount;
@@ -190,6 +212,7 @@ namespace RigBeam
             }
             // Show the controller's own frequency again once it has taken the new one, or clearly has not.
             if (chosen > 0 && sent && (a.Online && a.Status.KHz == chosen || Since(chosenAt) > 2500)) chosen = 0;
+            TickLength(a);
             Refresh(a);
         }
 
@@ -212,6 +235,7 @@ namespace RigBeam
             if (!on) { text = a.Message; fore = Theme.Warn; }
             else if (a.Moving && a.TransmittingRadio.Length > 0) { text = "STOP TRANSMITTING - elements are moving (" + a.TransmittingRadio + ")"; back = Theme.Danger; fore = Color.White; }
             else if (a.Moving) { text = "Elements moving - do not transmit" + (a.Percent >= 0 ? "   " + a.Percent + "%" : ""); back = Theme.Warn; fore = Theme.Ink; }
+            else if (a.SavingSeconds > 0) { text = "The control box is storing the change - leave it switched on for " + a.SavingSeconds + " s"; back = Theme.Warn; fore = Theme.Ink; }
             else if (a.Notice.Length > 0) text = a.Notice;
             else if (a.TransmittingRadio.Length > 0) { text = a.TransmittingRadio + " is transmitting. The antenna cannot be moved."; fore = Theme.Warn; }
             else if (s.Mode != 0) { text = "A setup menu is open on the control box"; fore = Theme.Warn; }
@@ -236,7 +260,106 @@ namespace RigBeam
             down.Enabled = up.Enabled = on && kHz > 0;
             go.Enabled = retract.Enabled = on;
             follow.Enabled = !following;
+            RefreshLength(a, on);
             Set(details, on ? Details(a, s) : "Nothing to show while the RCU-06 is not connected.");
+        }
+
+        ComboBox Drop(string name)
+        {
+            ComboBox c = new ComboBox();
+            c.DropDownStyle = ComboBoxStyle.DropDownList;
+            c.FlatStyle = FlatStyle.Flat;
+            c.BackColor = Theme.Panel;
+            c.ForeColor = Theme.Text;
+            c.AccessibleName = name;
+            return c;
+        }
+
+        // ---- Element lengths ----
+
+        bool Confirm()
+        {
+            return MessageBox.Show(FindForm(),
+                "Ultrabeam sets the element lengths for every band. Changing them alters the SWR and the pattern, and the control box stores each change permanently.\n\n"
+                + "- A change applies only to the band and direction selected now. Choose the band first, then the element.\n"
+                + "- Change a few millimetres at a time. Then check the SWR on low power, and stop transmitting before the next change.\n"
+                + "- Leave the control box switched on until RigBeam says that the change is stored.\n\n"
+                + "RigBeam remembers the lengths from before your first change. \"Undo all\" puts them back. \"Factory Default\" on the control box resets it to Ultrabeam's own lengths.",
+                "Change element lengths", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK;
+        }
+
+        int Element { get { return element.SelectedItem == null ? -1 : int.Parse(((string)element.SelectedItem).Substring(8)) - 1; } }
+
+        void StepLength(int way)
+        {
+            AntennaSnapshot a = engine.Antenna;
+            int e = Element;
+            if (!unlock.Checked || !a.Online || a.LengthsMm == null || e < 0 || a.LengthsMm[e] == 0 || chosen > 0) return;
+            if (wantedMm == 0 || sentMm)
+            {
+                if (sentMm && wantedMm > 0) return; // the last change is still on its way
+                wantedMm = a.LengthsMm[e];
+                wantedElement = e;
+                wantedKHz = a.Status.KHz;
+                wantedDirection = a.Status.Direction;
+            }
+            sentMm = false;
+            wantedMm = Math.Max(1, wantedMm + way * StepsMm[stepMm.SelectedIndex]);
+            wantedAt = Environment.TickCount;
+        }
+
+        void TickLength(AntennaSnapshot a)
+        {
+            if (wantedMm == 0) return;
+            if (!a.Online || a.Status.KHz != wantedKHz || a.Status.Direction != wantedDirection || chosen > 0) { wantedMm = 0; return; }
+            if (!sentMm)
+            {
+                if (held != null || a.Moving || Since(wantedAt) < 800) return;
+                sentMm = true;
+                wantedAt = Environment.TickCount;
+                engine.SetLength(wantedElement, wantedMm, wantedKHz, wantedDirection);
+            }
+            else if (a.LengthsMm != null && a.LengthsMm[wantedElement] == wantedMm || Since(wantedAt) > 3000) wantedMm = 0;
+        }
+
+        void Restore()
+        {
+            AntennaSnapshot a = engine.Antenna;
+            if (a.Original == null || !a.Online) return;
+            wantedMm = 0;
+            // Lengths differ along the band, so they can only be put back at the frequency where they were read.
+            if (a.Status.KHz != a.Original.KHz) { Choose(a.Original.KHz, true); return; }
+            engine.RestoreLengths(a.Original);
+        }
+
+        void RefreshLength(AntennaSnapshot a, bool on)
+        {
+            bool able = on && a.Status.CanSetLengths && a.Status.KHz > 0;
+            unlock.Enabled = able;
+            Set(unlock, on && !a.Status.CanSetLengths ? "Changing element lengths needs RCU-06 firmware 4.42 or later" : "Change element lengths for this band and direction");
+            if (a.LengthsMm != null)
+            {
+                List<string> names = new List<string>();
+                for (int i = 0; i < 6; i++) if (a.LengthsMm[i] > 0) names.Add("Element " + (i + 1));
+                bool same = names.Count == element.Items.Count;
+                for (int i = 0; same && i < names.Count; i++) same = names[i] == (string)element.Items[i];
+                if (!same)
+                {
+                    string old = element.SelectedItem as string;
+                    element.Items.Clear();
+                    element.Items.AddRange(names.ToArray());
+                    if (names.Count > 0) element.SelectedIndex = Math.Max(0, names.IndexOf(old ?? ""));
+                }
+            }
+            int e = Element;
+            bool known = able && a.LengthsMm != null && e >= 0 && a.LengthsMm[e] > 0;
+            Set(length, wantedMm > 0 ? wantedMm + " mm" : known ? a.LengthsMm[e] + " mm" : "");
+            length.ForeColor = wantedMm > 0 ? Theme.Accent : unlock.Checked ? Theme.Text : Theme.Muted;
+            bool ready = known && unlock.Checked && chosen == 0;
+            element.Enabled = stepMm.Enabled = ready;
+            shorter.Enabled = longer.Enabled = ready;
+            restore.Enabled = able && unlock.Checked && a.Original != null && !a.Moving;
+            Set(restore, able && a.Original != null && a.Original.KHz != a.Status.KHz ? "Go to " + Format.MHz(a.Original.KHz) : "Undo all");
         }
 
         static string Details(AntennaSnapshot a, RcuStatus s)

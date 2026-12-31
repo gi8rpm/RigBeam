@@ -24,6 +24,14 @@ namespace RigBeam
         public RadioConfig Clone() { return (RadioConfig)MemberwiseClone(); }
     }
 
+    /// <summary>Element lengths as they were before RigBeam first changed them, for one band and direction.</summary>
+    public class OriginalLengths
+    {
+        public bool Simulated;
+        public int Band, Direction, KHz;   // Band is the controller's own number
+        public int[] Millimetres = new int[6];
+    }
+
     public class AppConfig
     {
         public string RcuPort = "";
@@ -41,6 +49,8 @@ namespace RigBeam
         public int WindowWidth, WindowHeight;
         public List<RadioConfig> Radios = new List<RadioConfig>();
         public List<RadioConfig> OmniRigRadios = new List<RadioConfig>();
+        /// <summary>Never changed in place, only replaced, because two threads use it.</summary>
+        public List<OriginalLengths> Originals = new List<OriginalLengths>();
 
         /// <summary>The radios of the chosen kind. Each kind keeps its own list and its own selected radio.</summary>
         [XmlIgnore] public List<RadioConfig> Shown { get { return UseOmniRig ? OmniRigRadios : Radios; } }
@@ -115,6 +125,20 @@ namespace RigBeam
     {
         static readonly object gate = new object();
         public static string FilePath { get { return Path.Combine(AppConfig.Folder, "log.txt"); } }
+
+        /// <summary>A permanent list of element length changes. Unlike the log, it is never shortened.</summary>
+        public static void Element(string text)
+        {
+            lock (gate)
+            {
+                try
+                {
+                    Directory.CreateDirectory(AppConfig.Folder);
+                    File.AppendAllText(Path.Combine(AppConfig.Folder, "element-changes.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + text + Environment.NewLine);
+                }
+                catch (Exception) { }
+            }
+        }
 
         public static void Write(string text)
         {
