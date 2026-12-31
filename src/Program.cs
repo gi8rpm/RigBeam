@@ -5,6 +5,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("RigBeam")]
 [assembly: AssemblyProduct("RigBeam")]
+[assembly: AssemblyCompany("GI8RPM")]
+[assembly: AssemblyCopyright("Made by GI8RPM")]
 [assembly: AssemblyDescription("Switches an Ultrabeam RCU-06 between radios")]
 
 namespace RigBeam

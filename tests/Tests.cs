@@ -176,6 +176,47 @@ static class Tests
             Is(true, Wait(delegate { return x.Snapshot.Message.StartsWith("COM77 was not found"); }, 25000), "missing port is explained: " + x.Snapshot.Message);
     }
 
+    static object Com(object o, string name, System.Reflection.BindingFlags how, params object[] a) { return o.GetType().InvokeMember(name, how, null, o, a); }
+
+    /// <summary>The engine with radios from OmniRig. A second client changes them, as JTDX would.</summary>
+    static void OmniRig()
+    {
+        const System.Reflection.BindingFlags Get = System.Reflection.BindingFlags.GetProperty, Set = System.Reflection.BindingFlags.SetProperty, Run = System.Reflection.BindingFlags.InvokeMethod;
+        Is(true, OmniRigConnection.Installed, "OmniRig is found");
+        object app = Activator.CreateInstance(Type.GetTypeFromProgID("OmniRig.OmniRigX"));
+        object one = Com(app, "Rig1", Get), two = Com(app, "Rig2", Get);
+        AppConfig c = new AppConfig().Checked();
+        c.UseOmniRig = true; c.RcuPort = "SIMULATOR"; c.SettleMs = 500;
+        string a = "omnirig1", b = "omnirig2";
+        Engine e = new Engine(c);
+        try
+        {
+            Is(true, Wait(delegate { return e.Antenna.Online && e.Rig(a).Online && e.Rig(b).Online; }, 15000), "OmniRig radios connect: " + e.Rig(a).Message + " / " + e.Rig(b).Message);
+            Is("IC-7300 DIG-U 14074000 True", e.Rig(a).Model + " " + e.Rig(a).Mode + " " + e.Rig(a).FreqHz + " " + e.Rig(a).PttKnown, "rig 1 is read");
+            Is(false, e.Rig(b).PttKnown, "rig 2 cannot report transmit, and says so");
+            Is(true, Wait(delegate { return e.Antenna.Status.KHz == 14074; }, 4000), "antenna follows rig 1");
+            Com(one, "Freq", Set, 21074000);
+            Is(true, Wait(delegate { return e.Antenna.Status.KHz == 21074; }, 6000), "antenna follows a change made by another program");
+            Com(one, "Tx", Set, 0x00400000);
+            Is(true, Wait(delegate { return e.Rig(a).Transmitting; }, 3000), "transmit is seen");
+            Com(one, "Freq", Set, 28074000); Thread.Sleep(3000);
+            Is(21074, e.Antenna.Status.KHz, "antenna holds while transmitting");
+            Com(one, "Tx", Set, 0x00200000);
+            Is(true, Wait(delegate { return e.Antenna.Status.KHz == 28074; }, 6000), "moves when transmit ends");
+            e.Activate(b);
+            Is(true, Wait(delegate { return e.Antenna.Status.KHz == 7074; }, 4000), "switching to rig 2");
+            Com(two, "SendCustomCommand", Run, 2);
+            Is(true, Wait(delegate { return e.Rig(b).Message.StartsWith("OmniRig cannot open the port"); }, 3000), "busy port is explained: " + e.Rig(b).Message);
+            Com(two, "SendCustomCommand", Run, 4);
+            Is(true, Wait(delegate { return e.Rig(b).Online; }, 3000), "rig 2 comes back");
+            e.UseOmniRig(false);
+            Is(null, e.Rig(a), "changing to Hamlib lets go of OmniRig");
+            e.UseOmniRig(true);
+            Is(true, Wait(delegate { return e.Rig(a) != null && e.Rig(a).Online; }, 10000), "and back again");
+        }
+        finally { e.Dispose(); }
+    }
+
     static bool Client(int port, string command)
     {
         try
@@ -199,7 +240,7 @@ static class Tests
         Follow();
         Updates();
         Models(args[0]);
-        for (int k = 1; k < args.Length; k++) { Console.WriteLine("End to end on " + args[k]); EndToEnd(args[k]); }
+        for (int k = 1; k < args.Length; k++) { Console.WriteLine("End to end on " + args[k]); if (args[k] == "OMNIRIG") OmniRig(); else EndToEnd(args[k]); }
         if (failed > 0 && File.Exists(Log.FilePath)) Console.WriteLine(File.ReadAllText(Log.FilePath));
         Console.WriteLine(passed + " passed, " + failed + " failed");
         return failed == 0 ? 0 : 1;

@@ -19,6 +19,7 @@ namespace RigBeam
         public string Dtr = "";
         public string ExtraOptions = ""; // more Hamlib settings: name=value,name=value
         public int TcpPort = 4532;       // where other programs can share this radio
+        public int OmniRig;              // 0 = Hamlib, 1 or 2 = that radio in OmniRig
 
         public RadioConfig Clone() { return (RadioConfig)MemberwiseClone(); }
     }
@@ -34,8 +35,20 @@ namespace RigBeam
         public bool AlwaysOnTop;
         public bool AutoUpdate = true;
         public string ActiveRadioId = "";
+        /// <summary>Read the radios through OmniRig, not through the Hamlib that comes with RigBeam.</summary>
+        public bool UseOmniRig;
+        public string ActiveOmniRigId = "omnirig1";
         public int WindowWidth, WindowHeight;
         public List<RadioConfig> Radios = new List<RadioConfig>();
+        public List<RadioConfig> OmniRigRadios = new List<RadioConfig>();
+
+        /// <summary>The radios of the chosen kind. Each kind keeps its own list and its own selected radio.</summary>
+        [XmlIgnore] public List<RadioConfig> Shown { get { return UseOmniRig ? OmniRigRadios : Radios; } }
+        [XmlIgnore] public string ActiveId
+        {
+            get { return UseOmniRig ? ActiveOmniRigId : ActiveRadioId; }
+            set { if (UseOmniRig) ActiveOmniRigId = value; else ActiveRadioId = value; }
+        }
 
         [XmlIgnore] public static string Folder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RigBeam");
@@ -43,7 +56,7 @@ namespace RigBeam
 
         public static AppConfig Load()
         {
-            if (!File.Exists(FilePath)) return new AppConfig();
+            if (!File.Exists(FilePath)) return new AppConfig().Checked();
             try
             {
                 using (FileStream f = File.OpenRead(FilePath))
@@ -53,12 +66,21 @@ namespace RigBeam
             {
                 Log.Write("Settings could not be read, starting with new ones: " + e.Message);
                 try { File.Copy(FilePath, FilePath + ".damaged", true); } catch (Exception) { }
-                return new AppConfig();
+                return new AppConfig().Checked();
             }
         }
 
-        AppConfig Checked()
+        public AppConfig Checked()
         {
+            for (int n = 1; n <= 2; n++)
+            {
+                if (OmniRigRadios.Exists(delegate(RadioConfig r) { return r.OmniRig == n; })) continue;
+                RadioConfig rig = new RadioConfig();
+                rig.Id = "omnirig" + n;
+                rig.Name = "Rig " + n;
+                rig.OmniRig = n;
+                OmniRigRadios.Add(rig);
+            }
             StepKHz = Math.Max(5, Math.Min(500, StepKHz));
             SettleMs = Math.Max(200, Math.Min(10000, SettleMs));
             return this;

@@ -15,14 +15,22 @@ namespace RigBeam
         static readonly PortItem Simulator = new PortItem { Name = SimulatorTransport.PortName, Text = "Simulator (no antenna connected)" };
 
         readonly AppConfig config;
-        readonly ComboBox port, step, settle;
+        public bool OmniRigChosen { get { return source.SelectedIndex == 1; } }
+
+        readonly ComboBox source, port, step, settle;
         readonly CheckBox hold, top, autostart, autoupdate;
         readonly Timer timer = new Timer();
 
-        public SettingsDialog(AppConfig c, Updater updater) : base("Settings", 600, 412)
+        public SettingsDialog(AppConfig c, Updater updater) : base("Settings", 600, 490)
         {
             config = c;
             int y = 18;
+            Caption("Read radios with", y);
+            source = Combo(y, 410, false, "Read radios with", "Hamlib (built in)", "OmniRig");
+            source.SelectedIndex = c.UseOmniRig ? 1 : 0;
+            y += 30;
+            Hint("Choose OmniRig if JTDX or your logger already uses it. Each choice keeps its own radios.", FieldX, y, 410, 34);
+            y += 44;
             Caption("RCU-06 USB port", y);
             port = Combo(y, 410, true, "RCU-06 USB port");
             port.DropDown += delegate { FillPorts(PortFrom(port)); };
@@ -52,7 +60,7 @@ namespace RigBeam
             y += 28;
             autoupdate = Check("Update RigBeam automatically", c.AutoUpdate, y, 410);
             y += 46;
-            Label about = Hint("", LabelX, y, 440, 20);
+            Label about = Hint("", LabelX, y, 418, 20);
             MethodInvoker show = delegate
             {
                 string t = "RigBeam " + Updater.Current + ", with Hamlib 4.7.2" + (updater.Status.Length > 0 ? "  -  " + updater.Status : "");
@@ -67,6 +75,8 @@ namespace RigBeam
             Button check = Theme.Button("Check for updates", 140, delegate { updater.CheckNow(); show(); });
             check.Location = new Point(Theme.S(158), Theme.S(y));
             Controls.Add(check);
+            Label credit = Put(Theme.Label("Made by GI8RPM", Theme.Accent, 9.75f), 440, y - 28, 140, 20);
+            credit.TextAlign = ContentAlignment.MiddleRight;
             Button log = Theme.Button("Open log folder", 130, delegate
             {
                 try { Directory.CreateDirectory(AppConfig.Folder); Process.Start("explorer.exe", "\"" + AppConfig.Folder + "\""); } catch (Exception) { }
@@ -94,7 +104,14 @@ namespace RigBeam
         void Save()
         {
             string p = PortFrom(port);
-            foreach (RadioConfig r in config.Radios)
+            if (OmniRigChosen && !OmniRigConnection.Installed)
+            {
+                MessageBox.Show(this, "OmniRig is not installed on this PC. Install it from dxatlas.com/omnirig and set up your radios in it, then choose it here.",
+                    "RigBeam", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                source.Focus();
+                return;
+            }
+            if (!OmniRigChosen) foreach (RadioConfig r in config.Radios)
                 if (p.Length > 0 && string.Equals(r.Port, p, StringComparison.OrdinalIgnoreCase))
                 {
                     MessageBox.Show(this, p + " is already used by " + r.Name + ".", "RigBeam", MessageBoxButtons.OK, MessageBoxIcon.Information);

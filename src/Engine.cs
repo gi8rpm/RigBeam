@@ -25,7 +25,7 @@ namespace RigBeam
 
         public readonly AppConfig Config;
         readonly object gate = new object();
-        readonly Dictionary<string, RigConnection> rigs = new Dictionary<string, RigConnection>();
+        readonly Dictionary<string, IRadio> rigs = new Dictionary<string, IRadio>();
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         readonly Queue<Action> commands = new Queue<Action>();
         readonly FollowLogic logic = new FollowLogic();
@@ -46,7 +46,7 @@ namespace RigBeam
         public Engine(AppConfig config)
         {
             Config = config;
-            foreach (RadioConfig r in config.Radios) rigs[r.Id] = new RigConnection(r);
+            foreach (RadioConfig r in config.Shown) rigs[r.Id] = Open(r);
             thread = new Thread(Run);
             thread.IsBackground = true;
             thread.Name = "RCU-06";
@@ -59,7 +59,7 @@ namespace RigBeam
         {
             lock (gate)
             {
-                RigConnection c;
+                IRadio c;
                 return id != null && rigs.TryGetValue(id, out c) ? c.Snapshot : null;
             }
         }
@@ -68,7 +68,7 @@ namespace RigBeam
 
         public void Activate(string id)
         {
-            lock (gate) Config.ActiveRadioId = id;
+            lock (gate) Config.ActiveId = id;
             Log.Write("Antenna now follows " + NameOf(id));
             Config.Save();
         }
@@ -89,7 +89,7 @@ namespace RigBeam
         /// <summary>Stops a radio and frees its port, for editing, testing or deleting it.</summary>
         public void StopRadio(string id)
         {
-            RigConnection c;
+            IRadio c;
             lock (gate)
             {
                 if (!rigs.TryGetValue(id, out c)) return;
@@ -101,7 +101,22 @@ namespace RigBeam
         public void StartRadio(RadioConfig r)
         {
             StopRadio(r.Id);
-            lock (gate) rigs[r.Id] = new RigConnection(r);
+            lock (gate) rigs[r.Id] = Open(r);
+        }
+
+        static IRadio Open(RadioConfig r) { return r.OmniRig > 0 ? (IRadio)new OmniRigConnection(r) : new RigConnection(r); }
+
+        /// <summary>Changes between Hamlib and OmniRig. All radios are released first, so the other one can open the ports.</summary>
+        public void UseOmniRig(bool on)
+        {
+            CloseRadios();
+            lock (gate)
+            {
+                Config.UseOmniRig = on;
+                foreach (RadioConfig r in Config.Shown) rigs[r.Id] = Open(r);
+            }
+            Log.Write("Radios are now read through " + (on ? "OmniRig" : "Hamlib"));
+            Config.Save();
         }
 
         void Post(Action a) { lock (commands) commands.Enqueue(a); }
@@ -110,7 +125,7 @@ namespace RigBeam
         {
             lock (gate)
             {
-                RigConnection c;
+                IRadio c;
                 return id != null && rigs.TryGetValue(id, out c) ? c.Config.Name : "no radio";
             }
         }
@@ -120,8 +135,8 @@ namespace RigBeam
         {
             lock (gate)
             {
-                foreach (KeyValuePair<string, RigConnection> k in rigs)
-                    if ((Config.HoldForAnyRadio || k.Key == Config.ActiveRadioId) && k.Value.Snapshot.Fresh && k.Value.Snapshot.Transmitting)
+                foreach (KeyValuePair<string, IRadio> k in rigs)
+                    if ((Config.HoldForAnyRadio || k.Key == Config.ActiveId) && k.Value.Snapshot.Fresh && k.Value.Snapshot.Transmitting)
                         return k.Value.Config.Name;
             }
             return "";
@@ -205,7 +220,7 @@ namespace RigBeam
         FollowState Follow(ref long nextSend, ref long nextPoll)
         {
             FollowInput i = new FollowInput();
-            lock (gate) i.RadioId = Config.ActiveRadioId;
+            lock (gate) i.RadioId = Config.ActiveId;
             RigSnapshot r = Rig(i.RadioId);
             if (r == null) i.RadioId = "";
             i.Follow = Config.Follow && !Config.Retracted;
@@ -233,7 +248,7 @@ namespace RigBeam
 
         void DoTuneNow()
         {
-            RigSnapshot r = Rig(Config.ActiveRadioId);
+            RigSnapshot r = Rig(Config.ActiveId);
             if (r == null || !r.Fresh || r.FreqHz <= 0) { Notice("The selected radio is not connected"); return; }
             int kHz = (int)Math.Round(r.FreqHz / 1000);
             if (kHz < 1 || kHz > 65535) { Notice("That frequency is outside the antenna's range"); return; }
@@ -391,10 +406,15 @@ namespace RigBeam
         {
             stop.Set();
             thread.Join(4000);
-            List<RigConnection> all;
-            lock (gate) { all = new List<RigConnection>(rigs.Values); rigs.Clear(); }
+            CloseRadios();
+        }
+
+        void CloseRadios()
+        {
+            List<IRadio> all;
+            lock (gate) { all = new List<IRadio>(rigs.Values); rigs.Clear(); }
             List<Thread> closing = new List<Thread>();
-            foreach (RigConnection c in all)
+            foreach (IRadio c in all)
             {
                 Thread t = new Thread(c.Dispose);
                 t.Start();

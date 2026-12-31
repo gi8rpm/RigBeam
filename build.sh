@@ -13,4 +13,5 @@ if command -v x86_64-w64-mingw32-windres >/dev/null; then
 fi
 mcs -langversion:5 -target:winexe -platform:anycpu -optimize+ $DEFINE -win32res:src/app.res -out:build/RigBeam.exe $REFS src/*.cs
 cp src/RigBeam.exe.config build/
-mcs -langversion:5 -out:build/Tests.exe $REFS tests/Tests.cs src/RcuProtocol.cs src/RcuTransport.cs src/FollowLogic.cs src/Config.cs src/Hamlib.cs src/Engine.cs src/Updater.cs src/Version.cs
+mcs -langversion:5 -out:build/Tests.exe $REFS tests/Tests.cs src/RcuProtocol.cs src/RcuTransport.cs src/FollowLogic.cs src/Config.cs src/Hamlib.cs src/OmniRig.cs src/Engine.cs src/Updater.cs src/Version.cs
+mcs -langversion:5 -out:build/FakeOmniRig.exe $REFS tests/FakeOmniRig.cs

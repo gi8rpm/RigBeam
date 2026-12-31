@@ -37,6 +37,15 @@ jobs:
         shell: cmd
         run: build\Tests.exe tests\hamlib-models.txt SIMULATOR
 
+      - name: Test with OmniRig
+        shell: cmd
+        run: |
+          build\FakeOmniRig.exe register || exit /b 1
+          start "" /b build\FakeOmniRig.exe
+          build\Tests.exe tests\hamlib-models.txt OMNIRIG || exit /b 1
+          taskkill /f /im FakeOmniRig.exe
+          build\FakeOmniRig.exe unregister
+
       - name: Build the installer
         shell: pwsh
         run: |
